@@ -23,6 +23,8 @@ SYSTEM_PROMPT = (
 )
 
 # [1], [1, 2], [1-3], [2–3]
+# Alguns modelos (ex.: gpt-oss) citam como 【3†L31-L33】; convertemos para [3].
+_REF_GPT_OSS = re.compile(r"\s*【(\d+)†[^】]*】")
 _REF = re.compile(r"\[(\d+(?:\s*[,;–-]\s*\d+)*)\]")
 _INTERVALO = re.compile(r"^(\d+)\s*[–-]\s*(\d+)$")
 
@@ -95,6 +97,7 @@ def answer_question(pergunta: str, retriever: HybridRetriever, llm: LLMClient, c
         return Answer(RECUSA, [], True, False)
 
     texto = llm.complete(SYSTEM_PROMPT, build_user_prompt(pergunta, hits)).strip()
+    texto = _REF_GPT_OSS.sub(r" [\1]", texto).strip()
     citacoes = _citacoes(texto, hits)
     recusou = normalizar(texto).startswith(normalizar(RECUSA).rstrip("."))
     answer = Answer(texto, citacoes, recusou, not recusou and not citacoes)

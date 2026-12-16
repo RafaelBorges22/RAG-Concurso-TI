@@ -48,3 +48,10 @@ def test_prompt_rotula_trechos(retriever_doc01):
     p = build_user_prompt("Pergunta?", hits)
     assert p.startswith("Trechos:\n\n[1] (DOC 01, p. ") and p.endswith("Pergunta: Pergunta?")
     assert "\n\n[2] (DOC 01, p. " in p
+
+
+def test_citacao_no_formato_gpt_oss_vira_colchete(retriever_doc01, fake_llm_cls):
+    llm = fake_llm_cls(["UNION remove duplicatas【1†L31-L33】 e UNION ALL não【1†L2-L4】【9†L1】."])
+    a = answer_question("union all", retriever_doc01, llm, db.connect(":memory:"))
+    assert [c.n for c in a.citacoes] == [1] and not a.sem_citacao
+    assert a.texto == "UNION remove duplicatas [1] e UNION ALL não [1] [9]."
