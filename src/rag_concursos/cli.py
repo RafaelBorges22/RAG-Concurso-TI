@@ -11,8 +11,9 @@ from rag_concursos.llm.client import LLMClient, LLMUnavailable, build_llm
 from rag_concursos.index.embedder import E5Embedder, Embedder
 from rag_concursos.index.hybrid import build_retriever
 from rag_concursos.ingest import ingest_documents
-from rag_concursos.material.models import format_fonte
+from rag_concursos.material.models import SECOES, format_fonte
 from rag_concursos.storage import db
+from rag_concursos.texto import normalizar
 
 app = typer.Typer(help="RAG de estudo para concursos de TI.", no_args_is_help=True)
 
@@ -41,6 +42,14 @@ def _erro(msg: str) -> typer.Exit:
     return typer.Exit(2)
 
 
+def _validar_secoes(secoes: list[str] | None) -> None:
+    validas = ("Introdução",) + SECOES
+    conhecidas = {normalizar(v) for v in validas}
+    for s in secoes or []:
+        if normalizar(s) not in conhecidas:
+            raise _erro(f"Seção desconhecida: {s!r}. Use uma destas: " + ", ".join(validas))
+
+
 @app.command()
 def ingest() -> None:
     """Lê os PDFs de Documents/ e atualiza o banco e o índice."""
@@ -48,6 +57,8 @@ def ingest() -> None:
     s = Settings()
     conn = db.connect(s.db_path)
     rep = ingest_documents(s.docs_dir, conn, make_embedder(s), s.index_dir)
+    for erro in rep.erros:
+        typer.secho(f"Erro ao ler {erro}", fg=typer.colors.RED)
     trechos = len(db.load_chunks(conn))
     questoes = len(db.load_questions(conn, "material"))
     typer.echo(f"Processados: {len(rep.processados)}, ignorados: {len(rep.ignorados)}, "
@@ -59,6 +70,7 @@ def buscar(pergunta: str, doc: DocOpt = None, secao: SecaoOpt = None,
            k: Annotated[int, typer.Option(help="Quantidade de trechos.")] = 5) -> None:
     """Mostra os trechos que a busca híbrida encontra (sem LLM)."""
     _utf8()
+    _validar_secoes(secao)
     s = Settings()
     try:
         retriever = build_retriever(db.connect(s.db_path), s.index_dir, make_embedder(s))
@@ -77,6 +89,7 @@ def buscar(pergunta: str, doc: DocOpt = None, secao: SecaoOpt = None,
 def perguntar(pergunta: str, doc: DocOpt = None, secao: SecaoOpt = None) -> None:
     """Responde com base no material, citando as fontes."""
     _utf8()
+    _validar_secoes(secao)
     s = Settings()
     conn = db.connect(s.db_path)
     try:

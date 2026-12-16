@@ -122,3 +122,8 @@ def cache_get(conn: sqlite3.Connection, key: str) -> str | None:
 def cache_put(conn: sqlite3.Connection, key: str, value: str) -> None:
     with conn:
         conn.execute("INSERT OR REPLACE INTO cache_respostas (chave, valor) VALUES (?, ?)", (key, value))
+
+
+def cache_clear(conn: sqlite3.Connection) -> None:
+    with conn:
+        conn.execute("DELETE FROM cache_respostas")

@@ -2,8 +2,11 @@
 
 from functools import lru_cache
 from pathlib import Path
+from typing import Annotated
 
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic import field_validator
+
+from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 
 class Settings(BaseSettings):
@@ -12,12 +15,25 @@ class Settings(BaseSettings):
     docs_dir: Path = Path("Documents")
     data_dir: Path = Path("data")
     embedding_model: str = "intfloat/multilingual-e5-small"
-    llm_providers: list[str] = ["gemini", "groq"]
+    llm_providers: Annotated[list[str], NoDecode] = ["gemini", "groq"]
     gemini_api_key: str | None = None
     gemini_model: str | None = None
     groq_api_key: str | None = None
     groq_model: str | None = None
     top_k: int = 5
+
+    @field_validator("llm_providers", mode="before")
+    @classmethod
+    def _aceita_csv(cls, v):
+        """Aceita JSON (["gemini","groq"]) ou lista simples (gemini,groq)."""
+        if isinstance(v, str):
+            v = v.strip()
+            if v.startswith("["):
+                import json
+
+                return json.loads(v)
+            return [p.strip() for p in v.split(",") if p.strip()]
+        return v
 
     @property
     def db_path(self) -> Path:

@@ -9,6 +9,7 @@ from rag_concursos.index.embedder import Embedder
 from rag_concursos.index.vector_store import VectorIndex
 from rag_concursos.material.models import Chunk
 from rag_concursos.storage.db import load_chunks
+from rag_concursos.texto import normalizar
 
 CANDIDATOS = 20
 
@@ -38,9 +39,10 @@ class HybridRetriever:
                secoes: list[str] | None = None) -> list[Hit]:
         allowed: set[str] | None = None
         if doc_ids or secoes:
+            alvo = {normalizar(s) for s in secoes or []}
             allowed = {
                 cid for cid, c in self.chunks.items()
-                if (not doc_ids or c.doc_id in doc_ids) and (not secoes or c.secao in secoes)
+                if (not doc_ids or c.doc_id in doc_ids) and (not alvo or normalizar(c.secao) in alvo)
             }
             if not allowed:
                 return []

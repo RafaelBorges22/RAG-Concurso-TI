@@ -42,6 +42,8 @@ class OpenAICompatClient:
             )
         except openai.APIError as e:
             raise LLMError(f"{self.nome}: {type(e).__name__}: {e}") from e
+        if not getattr(resp, "choices", None):
+            raise LLMError(f"{self.nome}: resposta vazia (possível bloqueio de conteúdo)")
         return resp.choices[0].message.content or ""
 
 

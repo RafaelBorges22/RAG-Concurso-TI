@@ -4,13 +4,13 @@ import hashlib
 import json
 import re
 import sqlite3
-import unicodedata
 from dataclasses import asdict, dataclass
 
 from rag_concursos.index.hybrid import Hit, HybridRetriever
 from rag_concursos.llm.client import LLMClient
 from rag_concursos.material.models import format_fonte
 from rag_concursos.storage import db
+from rag_concursos.texto import normalizar
 
 RECUSA = "O material não cobre esta pergunta."
 
@@ -22,7 +22,9 @@ SYSTEM_PROMPT = (
     "O material não cobre esta pergunta."
 )
 
-_REF = re.compile(r"\[(\d+)\]")
+# [1], [1, 2], [1-3], [2–3]
+_REF = re.compile(r"\[(\d+(?:\s*[,;–-]\s*\d+)*)\]")
+_INTERVALO = re.compile(r"^(\d+)\s*[–-]\s*(\d+)$")
 
 
 @dataclass
@@ -54,13 +56,8 @@ def build_user_prompt(pergunta: str, hits: list[Hit]) -> str:
     return "Trechos:\n\n" + "\n\n".join(partes) + f"\n\nPergunta: {pergunta}"
 
 
-def _normalize(texto: str) -> str:
-    sem_acento = unicodedata.normalize("NFKD", texto.lower()).encode("ascii", "ignore").decode()
-    return " ".join(sem_acento.split())
-
-
 def _cache_key(pergunta: str, k: int, doc_ids: list[int] | None, secoes: list[str] | None) -> str:
-    payload = json.dumps([_normalize(pergunta), sorted(doc_ids or []), sorted(secoes or []), k])
+    payload = json.dumps([normalizar(pergunta), sorted(doc_ids or []), sorted(secoes or []), k])
     return hashlib.sha256(payload.encode()).hexdigest()
 
 
@@ -68,11 +65,19 @@ def _citacoes(texto: str, hits: list[Hit]) -> list[Citation]:
     result: list[Citation] = []
     vistos: set[int] = set()
     for m in _REF.finditer(texto):
-        n = int(m.group(1))
-        if 1 <= n <= len(hits) and n not in vistos:
-            vistos.add(n)
-            c = hits[n - 1].chunk
-            result.append(Citation(n, c.doc_id, c.tema, c.secao, c.pagina_inicial, c.pagina_final))
+        numeros: list[int] = []
+        for parte in re.split(r"\s*[,;]\s*", m.group(1)):
+            intervalo = _INTERVALO.match(parte)
+            if intervalo:
+                a, b = int(intervalo.group(1)), int(intervalo.group(2))
+                numeros += list(range(a, b + 1)) if a <= b <= a + len(hits) else []
+            else:
+                numeros.append(int(parte))
+        for n in numeros:
+            if 1 <= n <= len(hits) and n not in vistos:
+                vistos.add(n)
+                c = hits[n - 1].chunk
+                result.append(Citation(n, c.doc_id, c.tema, c.secao, c.pagina_inicial, c.pagina_final))
     return result
 
 
@@ -91,7 +96,7 @@ def answer_question(pergunta: str, retriever: HybridRetriever, llm: LLMClient, c
 
     texto = llm.complete(SYSTEM_PROMPT, build_user_prompt(pergunta, hits)).strip()
     citacoes = _citacoes(texto, hits)
-    recusou = texto.startswith(RECUSA)
+    recusou = normalizar(texto).startswith(normalizar(RECUSA).rstrip("."))
     answer = Answer(texto, citacoes, recusou, not recusou and not citacoes)
     db.cache_put(conn, key, json.dumps(asdict(answer), ensure_ascii=False))
     return answer
