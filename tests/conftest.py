@@ -41,3 +41,23 @@ class FakeEmbedder:
 @pytest.fixture
 def fake_embedder() -> FakeEmbedder:
     return FakeEmbedder()
+
+
+class FakeLLM:
+    """Devolve respostas em sequência ou levanta a exceção dada; registra as chamadas."""
+
+    def __init__(self, respostas, nome: str = "fake"):
+        self.respostas = respostas
+        self.nome = nome
+        self.chamadas: list[tuple[str, str]] = []
+
+    def complete(self, system: str, user: str) -> str:
+        self.chamadas.append((system, user))
+        if isinstance(self.respostas, Exception):
+            raise self.respostas
+        return self.respostas[len(self.chamadas) - 1]
+
+
+@pytest.fixture
+def fake_llm_cls():
+    return FakeLLM
