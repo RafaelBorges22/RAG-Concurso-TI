@@ -1,0 +1,9 @@
+# Provas baixadas contêm marca d'água com dados pessoais — nunca versionar
+ProvasEGabaritos/
+.env
+data/
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.superpowers/

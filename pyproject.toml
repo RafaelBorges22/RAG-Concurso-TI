@@ -1,0 +1,36 @@
+[project]
+name = "rag-concursos"
+version = "0.1.0"
+description = "RAG de estudo para concursos de TI: perguntas com citações, simulados e desempenho"
+readme = "README.md"
+authors = [
+    { name = "RafaelBorges22", email = "refaelmascarenhasborges@gmail.com" }
+]
+requires-python = ">=3.12"
+dependencies = [
+    "numpy>=2.5.5",
+    "openai>=3.71.0",
+    "pydantic-settings>=2.16.4",
+    "pypdf>=7.4.0",
+    "rank-bm25>=0.2.2",
+    "sentence-transformers>=6.3.0",
+    "typer>=0.29.4",
+]
+
+[project.scripts]
+rag = "rag_concursos.cli:app"
+
+[build-system]
+requires = ["uv_build>=0.13.16,<0.14.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+]
+
+[tool.pytest.ini_options]
+markers = ["slow: carrega o modelo real ou lê o corpus inteiro"]
+addopts = "-m 'not slow'"
+pythonpath = ["src"]
+testpaths = ["tests"]
