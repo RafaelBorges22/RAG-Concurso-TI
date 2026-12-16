@@ -55,7 +55,16 @@ uv run rag perguntar "O que é ataque man-in-the-middle?" --doc 8
 uv run rag perguntar "Quais as pegadinhas de JOIN?" --secao "Pegadinhas de banca"
 ```
 
-<!-- EXEMPLOS -->
+Exemplo real de `buscar`, sobre o índice completo (25 PDFs → 499 trechos):
+
+```
+$ uv run rag buscar "ataque man-in-the-middle no Diffie-Hellman" --k 3
+[1] DOC 08, p. 20, Checklist (0.0323)
+[2] DOC 08, p. 3–4, Teoria essencial (0.0313)
+[3] DOC 08, p. 11–12, Tabelas de comparação (0.0280)
+```
+
+> Rode os comandos a partir da raiz do projeto: o `.env` e as pastas `Documents/` e `data/` são relativos a ela.
 
 ## Testes
 
