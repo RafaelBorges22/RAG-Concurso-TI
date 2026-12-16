@@ -61,3 +61,9 @@ class Question:
     comentario: str | None
     status: str  # "ok" | "preliminar" | "anulada" | "incompleta"
     trechos_fonte: list[str]
+
+
+def format_fonte(doc_id: int, secao: str, pagina_inicial: int, pagina_final: int) -> str:
+    """Ex.: 'DOC 08, p. 12, Teoria essencial' ou 'DOC 08, p. 12–13, Teoria essencial'."""
+    paginas = str(pagina_inicial) if pagina_inicial == pagina_final else f"{pagina_inicial}–{pagina_final}"
+    return f"DOC {doc_id:02d}, p. {paginas}, {secao}"
