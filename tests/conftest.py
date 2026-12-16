@@ -61,3 +61,19 @@ class FakeLLM:
 @pytest.fixture
 def fake_llm_cls():
     return FakeLLM
+
+
+@pytest.fixture
+def retriever_doc01(tmp_path, docs_dir, fake_embedder):
+    import shutil
+
+    from rag_concursos.index.hybrid import build_retriever
+    from rag_concursos.ingest import ingest_documents
+    from rag_concursos.storage import db
+
+    d = tmp_path / "docs01"
+    d.mkdir()
+    shutil.copy(docs_dir / "DOC 01 - SQL e SGBDs.pdf", d)
+    conn = db.connect(":memory:")
+    ingest_documents(d, conn, fake_embedder, tmp_path / "idx01")
+    return build_retriever(conn, tmp_path / "idx01", fake_embedder)

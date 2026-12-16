@@ -5,7 +5,9 @@ from typing import Annotated, Optional
 
 import typer
 
+from rag_concursos.answer import answer_question
 from rag_concursos.config import Settings
+from rag_concursos.llm.client import LLMClient, LLMUnavailable, build_llm
 from rag_concursos.index.embedder import E5Embedder, Embedder
 from rag_concursos.index.hybrid import build_retriever
 from rag_concursos.ingest import ingest_documents
@@ -20,6 +22,10 @@ SecaoOpt = Annotated[Optional[list[str]], typer.Option("--secao", help="Filtra p
 
 def make_embedder(settings: Settings) -> Embedder:
     return E5Embedder(settings.embedding_model)
+
+
+def make_llm(settings: Settings) -> LLMClient:
+    return build_llm(settings)
 
 
 def _utf8() -> None:
@@ -65,3 +71,24 @@ def buscar(pergunta: str, doc: DocOpt = None, secao: SecaoOpt = None,
         c = h.chunk
         typer.echo(f"[{n}] {format_fonte(c.doc_id, c.secao, c.pagina_inicial, c.pagina_final)} ({h.score:.4f})")
         typer.echo(f"    {c.texto[:300]}\n")
+
+
+@app.command()
+def perguntar(pergunta: str, doc: DocOpt = None, secao: SecaoOpt = None) -> None:
+    """Responde com base no material, citando as fontes."""
+    _utf8()
+    s = Settings()
+    conn = db.connect(s.db_path)
+    try:
+        retriever = build_retriever(conn, s.index_dir, make_embedder(s))
+        llm = make_llm(s)
+        resposta = answer_question(pergunta, retriever, llm, conn, k=s.top_k, doc_ids=doc, secoes=secao)
+    except (RuntimeError, LLMUnavailable) as e:
+        raise _erro(str(e))
+    typer.echo(resposta.texto)
+    if resposta.citacoes:
+        typer.echo("\nFontes:")
+        for c in resposta.citacoes:
+            typer.echo(f"  [{c.n}] {c.label()}")
+    if resposta.sem_citacao:
+        typer.secho("\nAtenção: a resposta não citou nenhum trecho; confira no material.", fg=typer.colors.YELLOW)
