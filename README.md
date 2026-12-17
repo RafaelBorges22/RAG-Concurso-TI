@@ -4,8 +4,9 @@ Assistente de estudo para concursos de TI (Analista — Desenvolvimento de Siste
 (Retrieval-Augmented Generation) sobre 25 PDFs de material próprio. Ele responde perguntas **somente** com base no
 material e cita a fonte de cada afirmação (`DOC 08, p. 12, Teoria essencial`).
 
-> Status: **Plano 1 concluído**: ingestão, busca híbrida e perguntas com citações via linha de comando.
-> Próximas etapas: provas reais e avaliação, simulados e desempenho, questões geradas por IA, interface web e demo online.
+> Status: **Planos 1 e 2 concluídos**: ingestão, busca híbrida e perguntas com citações via linha de comando;
+> importação das provas reais, classificação por tema e avaliação do RAG.
+> Próximas etapas: simulados e desempenho, questões geradas por IA, interface web e demo online.
 
 ## Como funciona
 
@@ -66,6 +67,37 @@ $ uv run rag buscar "ataque man-in-the-middle no Diffie-Hellman" --k 3
 
 > Rode os comandos a partir da raiz do projeto: o `.env` e as pastas `Documents/` e `data/` são relativos a ela.
 
+## Avaliação
+
+Mede o quanto o RAG ajuda em questões reais de prova.
+
+Pré-requisitos:
+- `uv run rag ingest` já rodado: a classificação usa os temas dos DOCs ingeridos e a avaliação usa o índice.
+  Sem documentos ingeridos, `classificar` sai com erro antes de chamar o LLM.
+- Os PDFs das provas e gabaritos em `ProvasEGabaritos/`. Essa pasta **não** está no repositório (os PDFs têm
+  marca d'água com dados de quem baixou) e precisa ser obtida à parte; os nomes de arquivo esperados estão em
+  `provas.yaml`.
+
+Passos, a partir da raiz do projeto:
+
+```bash
+uv run rag importar-provas   # lê provas.yaml e importa as questões das provas reais
+uv run rag classificar       # classifica cada questão de prova no DOC (tema); retoma de onde parou
+uv run rag avaliar           # recuperação@k e acerto com/sem RAG; grava docs/avaliacao.md
+```
+
+Para um teste rápido antes da rodada completa, `uv run rag avaliar --limite 5` avalia só as primeiras questões de
+cada conjunto; o relatório diz que é uma amostra e não deve ser lido como o resultado da avaliação.
+
+`classificar` e `avaliar` usam o LLM e guardam cada resposta já obtida: se a cota acabar, o comando sai com
+código 2 (o `avaliar` ainda grava o relatório parcial) e basta rodar de novo mais tarde. O cache da avaliação é
+chaveado pelo prompt enviado: depois de reindexar, só o modo com RAG (cujos trechos mudaram) é perguntado de novo.
+O resultado fica em
+[`docs/avaliacao.md`](docs/avaliacao.md), com N por tabela, por banca, com e sem o DOC 24 (legislação), e só ids de
+questões (nunca o texto delas).
+
+> Avaliação in-sample: o material de estudo foi escrito a partir destas mesmas provas, então estes números tendem a ser otimistas e não medem generalização para provas novas.
+
 ## Testes
 
 ```bash
@@ -90,6 +122,10 @@ src/rag_concursos/
   ingest.py              pipeline incremental
   llm/client.py          cliente compatível com OpenAI + fallback
   answer.py              prompt, citações, recusa, cache
-  cli.py                 comandos ingest / buscar / perguntar
+  provas/                provas reais: configuração, extrator de questões, gabarito, importador
+  classificacao.py       classificação das questões de prova por tema (DOC), com o LLM
+  avaliacao.py           recuperação@k e acerto com/sem RAG; relatório em Markdown
+  cli.py                 comandos ingest / buscar / perguntar / importar-provas / classificar / avaliar
+provas.yaml              provas reais: arquivos, banca, marcadores e formato de cada prova
 docs/superpowers/        design e planos de implementação
 ```

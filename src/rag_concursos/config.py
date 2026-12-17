@@ -14,6 +14,8 @@ class Settings(BaseSettings):
 
     docs_dir: Path = Path("Documents")
     data_dir: Path = Path("data")
+    provas_dir: Path = Path("ProvasEGabaritos")
+    provas_config: Path = Path("provas.yaml")
     embedding_model: str = "intfloat/multilingual-e5-small"
     llm_providers: Annotated[list[str], NoDecode] = ["gemini", "groq"]
     gemini_api_key: str | None = None

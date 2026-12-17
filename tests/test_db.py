@@ -43,3 +43,43 @@ def test_connect_cria_pasta(tmp_path):
     conn = db.connect(tmp_path / "sub" / "rag.db")
     assert (tmp_path / "sub" / "rag.db").exists()
     conn.close()
+
+
+def _qp(pid, n):
+    return Question(f"prv-{pid}-{n:02d}", "prova", None, "B", "O", "2025", "E?", {"A": "a"}, "A", None, "ok", [])
+
+
+def test_replace_prova_questions_nao_toca_outras_provas_nem_material():
+    conn = db.connect(":memory:")
+    db.replace_document(conn, META, "h1", [ck(1)], [Q])
+    db.replace_prova_questions(conn, "x-1", [_qp("x-1", 1), _qp("x-1", 2)])
+    db.replace_prova_questions(conn, "x-10", [_qp("x-10", 1)])
+    db.replace_prova_questions(conn, "x-1", [_qp("x-1", 3)])
+    ids = [q.id for q in db.load_questions(conn)]
+    assert ids == ["mat-01-01", "prv-x-1-03", "prv-x-10-01"]
+
+
+def test_replace_prova_questions_id_prefixo_de_outro_e_underscore():
+    conn = db.connect(":memory:")
+    db.replace_prova_questions(conn, "x-1", [_qp("x-1", 1)])
+    db.replace_prova_questions(conn, "aXb", [_qp("aXb", 1)])
+    db.replace_prova_questions(conn, "x", [_qp("x", 1)])
+    db.replace_prova_questions(conn, "x", [_qp("x", 2)])
+    db.replace_prova_questions(conn, "a_b", [_qp("a_b", 1)])
+    db.replace_prova_questions(conn, "a_b", [_qp("a_b", 2)])
+    assert [q.id for q in db.load_questions(conn)] == [
+        "prv-aXb-01", "prv-a_b-02", "prv-x-02", "prv-x-1-01"]
+
+
+def test_classificacoes_e_load_questions():
+    conn = db.connect(":memory:")
+    P = Question("prv-x-01", "prova", None, None, None, None, "E?", {"A": "a"}, "A", None, "ok", [])
+    db.replace_prova_questions(conn, "x", [P])
+    db.replace_document(conn, META, "h1", [], [Q])
+    assert db.load_classificacoes(conn) == {}
+    db.save_classificacao(conn, "prv-x-01", 3, "alta", "m")
+    db.save_classificacao(conn, "prv-x-01", None, "baixa", "m")
+    assert db.load_classificacoes(conn) == {"prv-x-01": None}
+    db.save_classificacao(conn, "prv-x-01", 3, "alta", "m")
+    assert db.load_questions(conn, "prova")[0].doc_id == 3
+    assert db.load_questions(conn, "material")[0].doc_id == 1

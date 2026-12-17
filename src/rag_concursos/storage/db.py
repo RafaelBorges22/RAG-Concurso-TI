@@ -45,6 +45,16 @@ CREATE TABLE IF NOT EXISTS cache_respostas (
     valor TEXT NOT NULL,
     criado_em TEXT NOT NULL DEFAULT (datetime('now'))
 );
+CREATE TABLE IF NOT EXISTS classificacoes (
+    questao_id TEXT PRIMARY KEY,
+    doc_id INTEGER,
+    confianca TEXT NOT NULL,
+    modelo TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS lote_cache (
+    chave TEXT PRIMARY KEY,
+    valor TEXT NOT NULL
+);
 """
 
 
@@ -69,6 +79,12 @@ def _delete(conn: sqlite3.Connection, doc_id: int) -> list[str]:
     return old
 
 
+def _linha_questao(q: Question) -> tuple:
+    return (q.id, q.origem, q.doc_id, q.banca, q.orgao, q.ano, q.enunciado,
+            json.dumps(q.alternativas, ensure_ascii=False), q.gabarito, q.comentario, q.status,
+            json.dumps(q.trechos_fonte))
+
+
 def replace_document(conn: sqlite3.Connection, meta: DocMeta, file_hash: str,
                      chunks: list[Chunk], questions: list[Question]) -> list[str]:
     with conn:
@@ -84,11 +100,23 @@ def replace_document(conn: sqlite3.Connection, meta: DocMeta, file_hash: str,
         )
         conn.executemany(
             "INSERT INTO questoes VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            [(q.id, q.origem, q.doc_id, q.banca, q.orgao, q.ano, q.enunciado,
-              json.dumps(q.alternativas, ensure_ascii=False), q.gabarito, q.comentario, q.status,
-              json.dumps(q.trechos_fonte)) for q in questions],
+            [_linha_questao(q) for q in questions],
         )
     return old
+
+
+def replace_prova_questions(conn: sqlite3.Connection, prova_id: str, questoes: list[Question]) -> None:
+    """Troca, numa transação, as questões de uma prova (ids `prv-{prova_id}-...`)."""
+    with conn:
+        conn.execute(
+            "DELETE FROM questoes WHERE origem = 'prova' AND substr(id, 1, ?) = ?"
+            " AND substr(id, ?) NOT GLOB '*[^0-9]*'",
+            (len(f"prv-{prova_id}-"), f"prv-{prova_id}-", len(f"prv-{prova_id}-") + 1),
+        )
+        conn.executemany(
+            "INSERT INTO questoes VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            [_linha_questao(q) for q in questoes],
+        )
 
 
 def delete_document(conn: sqlite3.Connection, doc_id: int) -> list[str]:
@@ -105,13 +133,27 @@ def load_questions(conn: sqlite3.Connection, origem: str | None = None) -> list[
     sql, args = "SELECT * FROM questoes", ()
     if origem is not None:
         sql, args = sql + " WHERE origem = ?", (origem,)
+    classificacoes = load_classificacoes(conn)
     result = []
     for r in conn.execute(sql + " ORDER BY id", args):
         d = dict(r)
+        if d["origem"] == "prova" and d["id"] in classificacoes:
+            d["doc_id"] = classificacoes[d["id"]]
         d["alternativas"] = json.loads(d["alternativas"])
         d["trechos_fonte"] = json.loads(d["trechos_fonte"])
         result.append(Question(**d))
     return result
+
+
+def save_classificacao(conn: sqlite3.Connection, questao_id: str, doc_id: int | None,
+                       confianca: str, modelo: str) -> None:
+    with conn:
+        conn.execute("INSERT OR REPLACE INTO classificacoes VALUES (?, ?, ?, ?)",
+                     (questao_id, doc_id, confianca, modelo))
+
+
+def load_classificacoes(conn: sqlite3.Connection) -> dict[str, int | None]:
+    return {r["questao_id"]: r["doc_id"] for r in conn.execute("SELECT questao_id, doc_id FROM classificacoes")}
 
 
 def cache_get(conn: sqlite3.Connection, key: str) -> str | None:
@@ -127,3 +169,14 @@ def cache_put(conn: sqlite3.Connection, key: str, value: str) -> None:
 def cache_clear(conn: sqlite3.Connection) -> None:
     with conn:
         conn.execute("DELETE FROM cache_respostas")
+
+
+def lote_get(conn: sqlite3.Connection, chave: str) -> str | None:
+    """Cache dos lotes de LLM (avaliação); separado de `cache_respostas` para o `ingest` não apagá-lo."""
+    row = conn.execute("SELECT valor FROM lote_cache WHERE chave = ?", (chave,)).fetchone()
+    return row["valor"] if row else None
+
+
+def lote_put(conn: sqlite3.Connection, chave: str, valor: str) -> None:
+    with conn:
+        conn.execute("INSERT OR REPLACE INTO lote_cache VALUES (?, ?)", (chave, valor))

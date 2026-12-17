@@ -1,0 +1,93 @@
+# Configuração das provas reais (Plano 2). Nomes de arquivo são relativos a PROVAS_DIR.
+provas:
+  - id: 'ibge-2016'
+    orgao: 'IBGE'
+    banca: 'FGV'
+    ano: '2016'
+    arquivo_prova: 'analista_analise_sistemas_desenvolv_aplicacoes_web_mobile-IBGE.pdf'
+    arquivo_gabarito: 'Gabarito-IBGE-Slide03.pdf'
+    gabarito_status: 'preliminar'
+    bloco: 'Desenvolvimento de Aplicações - Web Mobile – Tipo 1'
+    questoes: 70
+    alternativas: 5
+    marcador: '^(\d{1,2})\s*$'
+    sequencial: true
+    alternativa: '^\(([A-E])\)\s*(.*)$'
+  - id: 'unicentro-2023'
+    orgao: 'UNICENTRO'
+    banca: 'UNICENTRO'
+    ano: '2023'
+    arquivo_prova: 'analista_de_informatica_desenvolvimento_de_sistemas-UNICENTRO.pdf'
+    arquivo_gabarito: 'gabarito-analista_informatica-UNICENTRO.pdf'
+    gabarito_status: 'definitivo'
+    bloco: 'Função de Analista de Informática (Desenvolvimento de Sistemas)'
+    questoes: 40
+    alternativas: 4
+    marcador: '^(\d{1,2})[).]\s+(?=\S)'
+    sequencial: true
+    alternativa: '^([a-d])\)\s*(.*)$'
+  - id: 'unesp-2026'
+    orgao: 'UNESP'
+    banca: 'Vunesp'
+    ano: '2026'
+    arquivo_prova: 'analista_de_informatica_ii_desenvolvimento_de_sistemas_institucionais-UNESP.pdf'
+    arquivo_gabarito: 'gabarito-analista-informatica-ii-UNESP.pdf'
+    gabarito_status: 'preliminar'
+    bloco: '002. PROVA OBJETIVA'
+    questoes: 40
+    alternativas: 5
+    marcador: '^(\d{2})\.\s+'
+    sequencial: false
+    alternativa: '^\(([A-E])\)\s*(.*)$'
+  - id: 'brde-2025'
+    orgao: 'BRDE'
+    banca: 'Fundatec'
+    ano: '2025'
+    arquivo_prova: 'analista_de_sistemas_desenvolvimento_de_sistemas-BRDE.pdf'
+    arquivo_gabarito: 'gabarito_definitivo-BRDE-Slide20.pdf'
+    gabarito_status: 'definitivo'
+    bloco: '20 - C.08 - Analista de Sistemas - Subárea Desenvolvimento de Sistemas - C.08.01 - Porto Alegre/RS'
+    questoes: 56
+    alternativas: 5
+    marcador: '^QUESTÃO\s+(\d{2})\s+[–-]'
+    sequencial: false
+    alternativa: '^([A-E])\)\s*(.*)$'
+  - id: 'ifsp-2025'
+    orgao: 'IFSP'
+    banca: 'IFSP'
+    ano: '2025'
+    arquivo_prova: 'analista_de_tecnologia_da_informacao_desenvolvimento_de_sistemas-IFSP.pdf'
+    arquivo_gabarito: 'gabarito_definitivo-IFSP.pdf'
+    gabarito_status: 'definitivo'
+    bloco: 'CARGO: ANALISTA DE TECNOLOGIA DA INFORMAÇÃO'
+    questoes: 50
+    alternativas: 4
+    marcador: '^([1-9]\d?)\s+(?!Cargo:)(?=\S)'
+    sequencial: false
+    alternativa: '^\(\s*([A-D])\s*\)\s*(.*)$'
+  - id: 'mpu-2025'
+    orgao: 'MPU'
+    banca: 'FGV'
+    ano: '2025'
+    arquivo_prova: 'analista_do_mpu_desenvolvimento_de_sistemas-MPU.pdf'
+    arquivo_gabarito: 'gabarito-MPU-Slide05-T1.pdf'
+    gabarito_status: 'preliminar'
+    bloco: 'A06 - Analista do MPU - Desenvolvimento de Sistemas - TIPO 1'
+    questoes: 80
+    alternativas: 5
+    marcador: '^(\d{1,2})\s*$'
+    sequencial: true
+    alternativa: '^\(([A-E])\)\s*(.*)$'
+  - id: 'crasp-2025'
+    orgao: 'CRA-SP'
+    banca: 'Quadrix'
+    ano: '2025'
+    arquivo_prova: 'analista_ii_desenvolvimento_de_sistemas-CRA-SP.pdf'
+    arquivo_gabarito: 'gabarito-CRA-SP-Slide03.pdf'
+    gabarito_status: 'preliminar'
+    bloco: '2.14 ANALISTA II-DESENVOLVIMENTO DE SISTEMAS (CÓDIGO 411)'
+    questoes: 50
+    alternativas: 5
+    marcador: '^QUESTÃO\s+(\d{1,2})\s*$'
+    sequencial: false
+    alternativa: '^\(([A-E])\)\s*(.*)$'
