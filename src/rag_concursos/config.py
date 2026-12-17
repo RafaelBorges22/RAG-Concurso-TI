@@ -42,6 +42,10 @@ class Settings(BaseSettings):
         return self.data_dir / "rag.db"
 
     @property
+    def desempenho_db(self) -> Path:
+        return self.data_dir / "desempenho.db"
+
+    @property
     def index_dir(self) -> Path:
         return self.data_dir / "index"
 

@@ -83,3 +83,10 @@ def test_classificacoes_e_load_questions():
     db.save_classificacao(conn, "prv-x-01", 3, "alta", "m")
     assert db.load_questions(conn, "prova")[0].doc_id == 3
     assert db.load_questions(conn, "material")[0].doc_id == 1
+
+
+def test_load_temas():
+    conn = db.connect(":memory:")
+    db.replace_document(conn, META, "h1", [ck(1)], [])
+    db.replace_document(conn, DocMeta(2, "Modelagem", "M", 5, "b.pdf"), "h2", [ck(1, doc=2)], [])
+    assert db.load_temas(conn) == {1: ("SQL", "A"), 2: ("Modelagem", "M")}

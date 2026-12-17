@@ -77,3 +77,17 @@ def retriever_doc01(tmp_path, docs_dir, fake_embedder):
     conn = db.connect(":memory:")
     ingest_documents(d, conn, fake_embedder, tmp_path / "idx01")
     return build_retriever(conn, tmp_path / "idx01", fake_embedder)
+
+
+def questao(id="q1", origem="prova", doc_id=1, banca="FGV", status="ok", gabarito="A",
+            alternativas=None, comentario=None):
+    """Question sintética; alternativas padrão A–E com texto 'alt X'."""
+    from rag_concursos.material.models import Question
+
+    if alternativas is None:
+        alternativas = {letra: f"alt {letra}" for letra in "ABCDE"}
+    return Question(
+        id=id, origem=origem, doc_id=doc_id, banca=banca, orgao="Órgão X", ano="2025",
+        enunciado=f"Enunciado sintético {id}", alternativas=alternativas,
+        gabarito=gabarito, comentario=comentario, status=status, trechos_fonte=[],
+    )

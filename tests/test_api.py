@@ -1,0 +1,455 @@
+"""API HTTP de estudo: simulados, respostas, desempenho, revisão e perguntas (só dados sintéticos)."""
+
+import shutil
+import sqlite3
+
+import pytest
+from conftest import FakeEmbedder, FakeLLM, questao
+from fastapi.testclient import TestClient
+
+from rag_concursos.api.app import create_app
+from rag_concursos.config import Settings
+from rag_concursos.estudo import apoio
+from rag_concursos.index.hybrid import Hit
+from rag_concursos.llm.client import LLMError, LLMUnavailable
+from rag_concursos.material.models import Chunk, DocMeta
+from rag_concursos.storage import db
+
+ELEGIVEIS = {"prv-p1-1", "prv-p1-2", "prv-p1-3", "mat-01-1"}
+CAMPOS_PUBLICOS = {"id", "origem", "status", "banca", "orgao", "ano", "doc_id", "tema",
+                   "enunciado", "alternativas"}
+
+
+def _semear(settings: Settings) -> None:
+    conn = db.connect(settings.db_path)
+    db.replace_document(conn, DocMeta(1, "Banco de dados", "A", None, "DOC 01.pdf"), "h1", [],
+                        [questao("mat-01-1", origem="material", doc_id=1, banca=None, gabarito="C",
+                                 comentario="Comentário sintético")])
+    db.replace_document(conn, DocMeta(2, "Redes", "M", None, "DOC 02.pdf"), "h2", [], [])
+    db.replace_document(conn, DocMeta(3, "Segurança", "B", None, "DOC 03.pdf"), "h3", [], [])
+    db.replace_prova_questions(conn, "p1", [
+        questao("prv-p1-1", doc_id=1, banca="FGV"),
+        questao("prv-p1-2", doc_id=2, banca="CESPE", status="preliminar", gabarito="B",
+                comentario="Comentário da preliminar"),
+        questao("prv-p1-3", doc_id=None, banca="FGV"),
+        questao("prv-p1-4", doc_id=1, banca="VUNESP", status="anulada"),
+        questao("prv-p1-5", doc_id=2, banca="FGV", status="incompleta", gabarito=None),
+        questao("prv-p1-6", doc_id=3, banca="CESGRANRIO", gabarito=None),
+    ])
+    conn.close()
+
+
+def _ingerir_doc01(settings: Settings, docs_dir, tmp_path) -> None:
+    from rag_concursos.ingest import ingest_documents
+
+    d = tmp_path / "docs01"
+    d.mkdir(exist_ok=True)
+    shutil.copy(docs_dir / "DOC 01 - SQL e SGBDs.pdf", d)
+    conn = db.connect(settings.db_path)
+    ingest_documents(d, conn, FakeEmbedder(), settings.index_dir)
+    conn.close()
+
+
+@pytest.fixture
+def settings(tmp_path) -> Settings:
+    s = Settings(data_dir=tmp_path / "data")
+    _semear(s)
+    return s
+
+
+def _cliente(settings: Settings, llm=None) -> TestClient:
+    llm = llm if llm is not None else FakeLLM([])
+    app = create_app(settings, embedder_factory=lambda s: FakeEmbedder(), llm_factory=lambda s: llm)
+    return TestClient(app)
+
+
+@pytest.fixture
+def cliente(settings) -> TestClient:
+    return _cliente(settings)
+
+
+@pytest.fixture
+def cliente_com_indice(settings, docs_dir, tmp_path) -> TestClient:
+    _ingerir_doc01(settings, docs_dir, tmp_path)
+    return _cliente(settings)
+
+
+def _criar(cliente, **corpo) -> dict:
+    r = cliente.post("/api/simulados", json=corpo)
+    assert r.status_code == 201, r.text
+    return r.json()
+
+
+def _responder(cliente, questao_id, alternativa, simulado_id=None):
+    corpo = {"questao_id": questao_id, "alternativa": alternativa}
+    if simulado_id is not None:
+        corpo["simulado_id"] = simulado_id
+    return cliente.post("/api/respostas", json=corpo)
+
+
+def test_filtros_lista_temas_bancas_e_conta_so_elegiveis(cliente):
+    r = cliente.get("/api/filtros")
+    assert r.status_code == 200
+    assert r.json() == {
+        "temas": [
+            {"doc_id": 1, "tema": "Banco de dados", "prioridade": "A", "questoes": 2},
+            {"doc_id": 2, "tema": "Redes", "prioridade": "M", "questoes": 1},
+            {"doc_id": 3, "tema": "Segurança", "prioridade": "B", "questoes": 0},
+        ],
+        "bancas": ["CESPE", "FGV"],
+        "origens": ["material", "prova"],
+        "sem_tema": 1,
+    }
+
+
+def test_criar_simulado_nao_expoe_gabarito_nem_comentario(cliente):
+    r = cliente.post("/api/simulados", json={"quantidade": 2})
+    assert r.status_code == 201
+    corpo = r.json()
+    assert len(corpo["questoes"]) == 2
+    assert all("gabarito" not in q and "comentario" not in q and q["resposta"] is None
+               for q in corpo["questoes"])
+    assert all(set(q) == CAMPOS_PUBLICOS | {"ordem", "resposta"} for q in corpo["questoes"])
+    assert [q["ordem"] for q in corpo["questoes"]] == [1, 2]
+    assert corpo["filtros"]["quantidade"] == 2 and corpo["indisponiveis"] == []
+    assert isinstance(corpo["id"], int) and corpo["criado_em"]
+
+
+def test_simulado_nunca_traz_anulada_nem_incompleta(cliente):
+    corpo = _criar(cliente, quantidade=100)
+    assert {q["id"] for q in corpo["questoes"]} == ELEGIVEIS
+    por_id = {q["id"]: q for q in corpo["questoes"]}
+    assert por_id["prv-p1-2"]["status"] == "preliminar"
+    assert por_id["mat-01-1"]["origem"] == "material"
+    assert por_id["prv-p1-3"]["tema"] == "Geral"
+    assert por_id["prv-p1-1"]["tema"] == "Banco de dados"
+
+
+def test_filtros_devolve_prioridade_como_letra(settings):
+    conn = db.connect(settings.db_path)
+    db.replace_document(conn, DocMeta(4, "Discursiva", "A (se houver discursiva)", None, "DOC 04.pdf"),
+                        "h4", [], [])
+    conn.close()
+    temas = {t["doc_id"]: t for t in _cliente(settings).get("/api/filtros").json()["temas"]}
+    assert temas[4]["prioridade"] == "A"
+    assert [temas[d]["prioridade"] for d in (1, 2, 3)] == ["A", "M", "B"]
+
+
+def test_erro_de_validacao_devolve_detail_em_texto(cliente):
+    r = cliente.post("/api/simulados", json={"quantidade": 0})
+    assert r.status_code == 422
+    detail = r.json()["detail"]
+    assert isinstance(detail, str) and detail.startswith("quantidade: ")
+
+    r = cliente.post("/api/respostas", json={"alternativa": "A"})
+    assert r.status_code == 422
+    detail = r.json()["detail"]
+    assert isinstance(detail, str) and detail.startswith("questao_id: ")
+
+
+def test_simulado_menor_que_o_pedido_informa_solicitadas(cliente):
+    corpo = _criar(cliente, origens=["prova"], quantidade=10)
+    assert corpo["solicitadas"] == 10
+    assert len(corpo["questoes"]) == 3
+
+
+def test_filtros_sem_questao_devolve_422(cliente):
+    r = cliente.post("/api/simulados", json={"bancas": ["BANCA INEXISTENTE"]})
+    assert r.status_code == 422
+    assert "Nenhuma questão" in r.json()["detail"]
+
+
+def test_quantidade_invalida_devolve_422(cliente):
+    for quantidade in (0, 101, -3):
+        r = cliente.post("/api/simulados", json={"quantidade": quantidade})
+        assert r.status_code == 422
+        assert r.json()["detail"]
+
+
+def test_responder_devolve_gabarito_comentario_e_status(cliente):
+    r = _responder(cliente, "prv-p1-2", "b")
+    assert r.status_code == 200
+    assert r.json() == {
+        "questao_id": "prv-p1-2", "alternativa": "B", "correta": True, "gabarito": "B",
+        "comentario": "Comentário da preliminar", "status": "preliminar", "em_revisao": False,
+        "acertos_seguidos": 0, "trechos": [],
+    }
+
+
+def test_responder_letra_invalida_devolve_422_e_nao_grava(cliente):
+    r = _responder(cliente, "prv-p1-1", "Z")
+    assert r.status_code == 422
+    assert "inválida" in r.json()["detail"]
+    assert cliente.get("/api/desempenho").json()["respondidas"] == 0
+
+
+def test_responder_questao_anulada_devolve_422(cliente):
+    assert _responder(cliente, "prv-p1-4", "A").status_code == 422
+
+
+def test_responder_duas_vezes_no_simulado_devolve_409(cliente):
+    sim = _criar(cliente, origens=["prova"], quantidade=3)
+    qid = sim["questoes"][0]["id"]
+    assert _responder(cliente, qid, "A", sim["id"]).status_code == 200
+    r = _responder(cliente, qid, "B", sim["id"])
+    assert r.status_code == 409
+    assert r.json()["detail"]
+    assert cliente.get("/api/desempenho").json()["respondidas"] == 1
+
+
+def test_responder_questao_inexistente_devolve_404(cliente):
+    assert _responder(cliente, "nao-existe", "A").status_code == 404
+
+
+def test_responder_em_simulado_inexistente_devolve_404(cliente):
+    r = _responder(cliente, "prv-p1-1", "A", simulado_id=999)
+    assert r.status_code == 404
+    assert cliente.get("/api/desempenho").json()["respondidas"] == 0
+
+
+def test_responder_questao_fora_do_simulado_devolve_422(cliente):
+    sim = _criar(cliente, doc_ids=[2], quantidade=1)
+    assert _responder(cliente, "prv-p1-1", "A", sim["id"]).status_code == 422
+
+
+def test_get_simulado_mostra_resposta_so_das_respondidas(cliente):
+    sim = _criar(cliente, origens=["prova"], quantidade=3)
+    respondida = sim["questoes"][1]["id"]
+    _responder(cliente, respondida, "E", sim["id"])
+    _responder(cliente, sim["questoes"][2]["id"], "A")  # fora do simulado: não aparece
+
+    r = cliente.get(f"/api/simulados/{sim['id']}")
+    assert r.status_code == 200
+    corpo = r.json()
+    assert [q["id"] for q in corpo["questoes"]] == [q["id"] for q in sim["questoes"]]
+    for q in corpo["questoes"]:
+        assert "gabarito" not in q and "comentario" not in q
+        if q["id"] == respondida:
+            assert q["resposta"]["alternativa"] == "E"
+            assert q["resposta"]["correta"] is False
+            assert q["resposta"]["gabarito"] in "AB"
+            assert q["resposta"]["em_revisao"] is True
+            assert q["resposta"]["trechos"] == []
+        else:
+            assert q["resposta"] is None
+    assert corpo["solicitadas"] == 3
+
+
+def test_get_simulado_inexistente_devolve_404(cliente):
+    assert cliente.get("/api/simulados/999").status_code == 404
+
+
+def test_get_simulado_com_questao_removida_do_banco(cliente, settings):
+    sim = _criar(cliente, origens=["prova"], quantidade=3)
+    conn = sqlite3.connect(settings.db_path)
+    with conn:
+        conn.execute("DELETE FROM questoes WHERE id = 'prv-p1-3'")
+    conn.close()
+
+    r = cliente.get(f"/api/simulados/{sim['id']}")
+    assert r.status_code == 200
+    corpo = r.json()
+    assert corpo["indisponiveis"] == ["prv-p1-3"]
+    assert {q["id"] for q in corpo["questoes"]} == {"prv-p1-1", "prv-p1-2"}
+
+
+def _mudar_status(settings: Settings, questao_id: str, status: str) -> None:
+    conn = sqlite3.connect(settings.db_path)
+    with conn:
+        conn.execute("UPDATE questoes SET status = ?, gabarito = NULL WHERE id = ?", (status, questao_id))
+    conn.close()
+
+
+def test_get_simulado_com_questao_respondida_que_virou_incompleta(cliente, settings):
+    sim = _criar(cliente, origens=["prova"], quantidade=3)
+    qid = sim["questoes"][0]["id"]
+    antes = _responder(cliente, qid, "A", sim["id"]).json()
+    _mudar_status(settings, qid, "incompleta")
+
+    r = cliente.get(f"/api/simulados/{sim['id']}")
+    assert r.status_code == 200
+    q = next(x for x in r.json()["questoes"] if x["id"] == qid)
+    assert q["status"] == "incompleta"
+    assert q["resposta"]["gabarito"] is None
+    assert q["resposta"]["alternativa"] == "A"
+    assert q["resposta"]["correta"] is antes["correta"]
+
+
+def test_get_simulado_recalcula_correta_quando_gabarito_muda(cliente, settings):
+    sim = _criar(cliente, origens=["prova"], doc_ids=[1], quantidade=1)
+    assert [q["id"] for q in sim["questoes"]] == ["prv-p1-1"]  # gabarito "A"
+    assert _responder(cliente, "prv-p1-1", "B", sim["id"]).json()["correta"] is False
+    conn = sqlite3.connect(settings.db_path)
+    with conn:
+        conn.execute("UPDATE questoes SET gabarito = 'B' WHERE id = 'prv-p1-1'")
+    conn.close()
+
+    resposta = cliente.get(f"/api/simulados/{sim['id']}").json()["questoes"][0]["resposta"]
+    assert (resposta["alternativa"], resposta["gabarito"], resposta["correta"]) == ("B", "B", True)
+    assert cliente.get("/api/desempenho").json()["acertos"] == 1
+
+
+def test_questao_do_simulado_que_virou_anulada_nao_pode_ser_respondida(cliente, settings):
+    sim = _criar(cliente, origens=["prova"], quantidade=3)
+    qid = sim["questoes"][0]["id"]
+    _mudar_status(settings, qid, "anulada")
+
+    r = cliente.get(f"/api/simulados/{sim['id']}")
+    assert r.status_code == 200
+    q = next(x for x in r.json()["questoes"] if x["id"] == qid)
+    assert q["status"] == "anulada" and q["resposta"] is None
+
+    assert _responder(cliente, qid, "A", sim["id"]).status_code == 422
+    assert cliente.get("/api/desempenho").json()["respondidas"] == 0
+
+
+def test_revisao_lista_erradas_e_some_apos_dois_acertos(cliente):
+    assert cliente.get("/api/revisao").json() == {"questoes": []}
+    assert _responder(cliente, "prv-p1-1", "B").json()["em_revisao"] is True
+
+    questoes = cliente.get("/api/revisao").json()["questoes"]
+    assert [q["id"] for q in questoes] == ["prv-p1-1"]
+    assert questoes[0]["acertos_seguidos"] == 0 and questoes[0]["ultima_tentativa"]
+    assert set(questoes[0]) == CAMPOS_PUBLICOS | {"acertos_seguidos", "ultima_tentativa"}
+
+    _responder(cliente, "prv-p1-1", "A")
+    assert cliente.get("/api/revisao").json()["questoes"][0]["acertos_seguidos"] == 1
+    segundo = _responder(cliente, "prv-p1-1", "A").json()
+    assert segundo["em_revisao"] is False and segundo["acertos_seguidos"] == 2
+    assert cliente.get("/api/revisao").json() == {"questoes": []}
+
+
+def test_simulado_somente_revisao(cliente):
+    r = cliente.post("/api/simulados", json={"somente_revisao": True})
+    assert r.status_code == 422  # revisão vazia
+
+    _responder(cliente, "prv-p1-2", "A")
+    corpo = _criar(cliente, somente_revisao=True, quantidade=5)
+    assert [q["id"] for q in corpo["questoes"]] == ["prv-p1-2"]
+    assert corpo["filtros"]["somente_revisao"] is True
+
+
+def test_desempenho_apos_respostas(cliente):
+    sim = _criar(cliente, origens=["prova"], quantidade=3)
+    _responder(cliente, "prv-p1-1", "A", sim["id"])
+    _responder(cliente, "prv-p1-2", "A", sim["id"])
+
+    r = cliente.get("/api/desempenho")
+    assert r.status_code == 200
+    d = r.json()
+    assert d["respondidas"] == 2 and d["acertos"] == 1
+    assert d["por_tema"] == [
+        {"doc_id": 1, "tema": "Banco de dados", "prioridade": "A", "respondidas": 1, "acertos": 1,
+         "taxa": 1.0},
+        {"doc_id": 2, "tema": "Redes", "prioridade": "M", "respondidas": 1, "acertos": 0, "taxa": 0.0},
+    ]
+    assert d["por_banca"] == [
+        {"banca": "CESPE", "respondidas": 1, "acertos": 0, "taxa": 0.0},
+        {"banca": "FGV", "respondidas": 1, "acertos": 1, "taxa": 1.0},
+    ]
+    assert d["historico"] == [{"id": sim["id"], "criado_em": sim["criado_em"], "total": 3,
+                               "respondidas": 2, "acertos": 1, "taxa": 0.5}]
+    assert d["foco"] == []
+    assert d["nao_praticados"] == [
+        {"doc_id": 1, "tema": "Banco de dados", "prioridade": "A", "respondidas": 1, "acertos": 1,
+         "taxa": 1.0},
+    ]
+
+
+def test_estudo_funciona_sem_indice(cliente):
+    r = _responder(cliente, "prv-p1-1", "A")
+    assert r.status_code == 200
+    assert r.json()["trechos"] == []
+
+
+def test_trechos_de_apoio_com_indice(cliente_com_indice):
+    r = _responder(cliente_com_indice, "prv-p1-1", "A")
+    assert r.status_code == 200
+    trechos = r.json()["trechos"]
+    assert 0 < len(trechos) <= 2
+    assert all(t["fonte"].startswith("DOC 01") and t["texto"] for t in trechos)
+
+
+class _RetrieverFalho:
+    def search(self, pergunta, k=5, doc_ids=None, secoes=None):
+        raise OSError("índice corrompido")
+
+
+def test_resposta_e_devolvida_mesmo_se_a_busca_de_trechos_falhar(cliente, caplog):
+    cliente.app.state.recursos._retriever = _RetrieverFalho()
+    r = _responder(cliente, "prv-p1-1", "B")
+    assert r.status_code == 200, r.text
+    corpo = r.json()
+    assert corpo["trechos"] == []
+    assert corpo["gabarito"] == "A" and corpo["correta"] is False and corpo["em_revisao"] is True
+    assert cliente.get("/api/desempenho").json()["respondidas"] == 1
+    assert "OSError" in caplog.text and "índice corrompido" in caplog.text
+
+
+def test_indice_criado_depois_passa_a_ser_usado(settings, docs_dir, tmp_path):
+    cliente = _cliente(settings)
+    assert _responder(cliente, "prv-p1-1", "A").json()["trechos"] == []
+    _ingerir_doc01(settings, docs_dir, tmp_path)
+    assert _responder(cliente, "prv-p1-1", "A").json()["trechos"] != []
+
+
+class _RetrieverEspiao:
+    def __init__(self):
+        self.chamadas = []
+
+    def search(self, pergunta, k=5, doc_ids=None, secoes=None):
+        self.chamadas.append((pergunta, k, doc_ids))
+        chunk = Chunk("c1", doc_ids[0], "Tema", "A", "Teoria essencial", 3, 3, "texto")
+        return [Hit(chunk, 1.0)]
+
+
+def test_doc_24_e_sem_tema_nao_trazem_trechos():
+    espiao = _RetrieverEspiao()
+    assert apoio.DOC_SEM_TRECHO == 24
+    assert apoio.trechos_de_apoio(questao("a", doc_id=24), espiao) == []
+    assert apoio.trechos_de_apoio(questao("b", doc_id=None), espiao) == []
+    assert apoio.trechos_de_apoio(questao("c", doc_id=5), None) == []
+    assert espiao.chamadas == []
+
+    hits = apoio.trechos_de_apoio(questao("d", doc_id=5), espiao)
+    assert len(hits) == 1
+    _, k, doc_ids = espiao.chamadas[0]
+    assert k == 2 and doc_ids == [5]
+
+
+def test_perguntar_devolve_texto_e_citacoes(settings, docs_dir, tmp_path):
+    _ingerir_doc01(settings, docs_dir, tmp_path)
+    llm = FakeLLM(["Resposta [1]."])
+    r = _cliente(settings, llm).post("/api/perguntar", json={"pergunta": "O que é uma chave primária?"})
+    assert r.status_code == 200
+    corpo = r.json()
+    assert corpo["texto"] == "Resposta [1]."
+    assert corpo["recusou"] is False and corpo["sem_citacao"] is False
+    assert len(corpo["citacoes"]) == 1
+    c = corpo["citacoes"][0]
+    assert c["n"] == 1 and c["doc_id"] == 1 and c["fonte"].startswith("DOC 01") and c["tema"]
+    assert len(llm.chamadas) == 1
+
+
+def test_perguntar_sem_llm_devolve_503(settings, docs_dir, tmp_path):
+    _ingerir_doc01(settings, docs_dir, tmp_path)
+    r = _cliente(settings, FakeLLM(LLMUnavailable("cota"))).post(
+        "/api/perguntar", json={"pergunta": "O que é SQL?"})
+    assert r.status_code == 503
+    assert "cota" in r.json()["detail"]
+
+
+def test_perguntar_erro_do_provedor_devolve_502(settings, docs_dir, tmp_path):
+    _ingerir_doc01(settings, docs_dir, tmp_path)
+    r = _cliente(settings, FakeLLM(LLMError("groq: falhou"))).post(
+        "/api/perguntar", json={"pergunta": "O que é SQL?"})
+    assert r.status_code == 502
+    assert "falhou" in r.json()["detail"]
+
+
+def test_perguntar_sem_indice_devolve_503(settings):
+    llm = FakeLLM(["nunca usado"])
+    r = _cliente(settings, llm).post("/api/perguntar", json={"pergunta": "O que é SQL?"})
+    assert r.status_code == 503
+    assert "Índice" in r.json()["detail"]
+    assert llm.chamadas == []

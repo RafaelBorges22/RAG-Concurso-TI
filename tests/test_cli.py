@@ -214,3 +214,198 @@ def test_avaliar_interrompido_grava_parcial_e_sai_2(ambiente, monkeypatch, fake_
     assert r.exit_code == 2
     assert "Cota do LLM atingida" in r.output and "Motivo: prv-p-01: cota" in r.output
     assert "Avaliação parcial: 0 de 2 questões avaliadas" in saida.read_text(encoding="utf-8")
+
+
+# ---------- estudo: simulado e desempenho ----------
+
+def _semear(ambiente, questoes, classificar=None):
+    """Grava questões sintéticas em rag.db (e, opcionalmente, `{id: doc_id}` como classificação)."""
+    from rag_concursos.storage import db
+
+    conn = db.connect(ambiente / "data" / "rag.db")
+    conn.execute("INSERT OR IGNORE INTO documentos VALUES (1, 'SQL', 'A (se houver discursiva)', NULL, 'x.pdf', 'h')")
+    conn.commit()
+    db.replace_prova_questions(conn, "p", questoes)
+    for qid, doc in (classificar or {}).items():
+        db.save_classificacao(conn, qid, doc, "alta", "m")
+    conn.close()
+
+
+def _respostas(ambiente):
+    from rag_concursos.storage import desempenho_db as ddb
+
+    conn = ddb.connect(ambiente / "data" / "desempenho.db")
+    try:
+        return ddb.listar_respostas(conn)
+    finally:
+        conn.close()
+
+
+def _quatro():
+    return {letra: f"alt {letra}" for letra in "ABCD"}
+
+
+def _q(n, **kw):
+    from conftest import questao
+
+    return questao(f"prv-p-{n:02d}", alternativas=_quatro(), **kw)
+
+
+def test_simulado_registra_respostas_e_mostra_placar(ambiente):
+    _semear(ambiente, [_q(1), _q(2)])
+    r = runner.invoke(cli.app, ["simulado", "-n", "2"], input="A\nB\n")
+    assert r.exit_code == 0, r.output
+    assert "Acertos: 1 de 2" in r.output
+    assert "Questão 1 de 2" in r.output and "A) alt A" in r.output
+    assert "Correto!" in r.output and "Errado. Gabarito: A" in r.output
+    assert len(_respostas(ambiente)) == 2
+
+
+def test_simulado_letra_invalida_pergunta_de_novo(ambiente):
+    _semear(ambiente, [_q(1)])
+    r = runner.invoke(cli.app, ["simulado", "-n", "1"], input="X\nA\n")
+    assert r.exit_code == 0, r.output
+    assert "Alternativa inválida" in r.output
+    assert len(_respostas(ambiente)) == 1
+    assert "Acertos: 1 de 1" in r.output
+
+
+def test_simulado_encerra_com_s_e_mantem_respostas(ambiente):
+    _semear(ambiente, [_q(1), _q(2), _q(3)])
+    r = runner.invoke(cli.app, ["simulado", "-n", "3"], input="A\ns\n")
+    assert r.exit_code == 0, r.output
+    assert "Acertos: 1 de 1" in r.output
+    assert len(_respostas(ambiente)) == 1
+
+
+def test_simulado_mostra_selo_preliminar_e_comentario(ambiente):
+    _semear(ambiente, [_q(1, status="preliminar", comentario="Porque sim.")])
+    r = runner.invoke(cli.app, ["simulado", "-n", "1"], input="A\n")
+    assert r.exit_code == 0, r.output
+    assert "gabarito preliminar" in r.output
+    assert "Porque sim." in r.output
+    assert "FGV/Órgão X/2025" in r.output
+
+
+def test_simulado_sem_questoes_sai_2(ambiente):
+    _semear(ambiente, [_q(1, status="anulada")])
+    r = runner.invoke(cli.app, ["simulado", "-n", "1"])
+    assert r.exit_code == 2
+    assert "Nenhuma questão atende aos filtros" in r.output
+
+
+def test_simulado_sem_banco_manda_ingerir(ambiente):
+    r = runner.invoke(cli.app, ["simulado"])
+    assert r.exit_code == 2
+    assert "rag ingest" in r.output and "rag importar-provas" in r.output
+
+
+def test_simulado_origem_invalida_sai_2(ambiente):
+    _semear(ambiente, [_q(1)])
+    r = runner.invoke(cli.app, ["simulado", "--origem", "xyz"])
+    assert r.exit_code == 2
+    assert "Origem desconhecida" in r.output
+
+
+def test_simulado_revisao_usa_a_lista_de_revisao(ambiente):
+    from rag_concursos.storage import desempenho_db as ddb
+
+    _semear(ambiente, [_q(1), _q(2)])
+    conn = ddb.connect(ambiente / "data" / "desempenho.db")
+    ddb.revisao_set(conn, "prv-p-02", 0, ddb.agora_iso())
+    conn.commit()
+    conn.close()
+    r = runner.invoke(cli.app, ["simulado", "--revisao"], input="A\n")
+    assert r.exit_code == 0, r.output
+    assert "Questão 1 de 1" in r.output
+    assert [x.questao_id for x in _respostas(ambiente)] == ["prv-p-02"]
+
+
+def test_simulado_revisao_vazia_avisa(ambiente):
+    _semear(ambiente, [_q(1)])
+    r = runner.invoke(cli.app, ["simulado", "--revisao"])
+    assert r.exit_code == 0, r.output
+    assert "Sua lista de revisão está vazia." in r.output
+    assert "Nenhuma questão atende aos filtros" not in r.output
+
+
+def test_simulado_avisa_quando_ha_menos_questoes(ambiente):
+    _semear(ambiente, [_q(1), _q(2)])
+    r = runner.invoke(cli.app, ["simulado", "-n", "5"], input="A\nA\n")
+    assert r.exit_code == 0, r.output
+    aviso = "Só há 2 questões para esses filtros (pedidas: 5)."
+    assert aviso in r.output
+    assert r.output.index(aviso) < r.output.index("Questão 1 de 2")
+    r = runner.invoke(cli.app, ["simulado", "-n", "2"], input="A\nA\n")
+    assert "Só há" not in r.output
+
+
+def test_desempenho_com_respostas_de_questoes_removidas_nao_quebra(ambiente):
+    from rag_concursos.storage import desempenho_db as ddb
+
+    _semear(ambiente, [_q(1)])
+    conn = ddb.connect(ambiente / "data" / "desempenho.db")
+    ddb.inserir_resposta(conn, None, "prv-p-99", "A", True, ddb.agora_iso())
+    conn.commit()
+    conn.close()
+    r = runner.invoke(cli.app, ["desempenho"])
+    assert r.exit_code == 0, r.output
+    assert "Nenhuma resposta registrada para as questões atuais do banco." in r.output
+
+
+def test_desempenho_sem_banco_de_questoes_da_erro_e_nao_cria_arquivo(ambiente):
+    from rag_concursos.storage import desempenho_db as ddb
+
+    (ambiente / "data").mkdir()
+    conn = ddb.connect(ambiente / "data" / "desempenho.db")
+    ddb.inserir_resposta(conn, None, "prv-p-01", "A", True, ddb.agora_iso())
+    conn.commit()
+    conn.close()
+    r = runner.invoke(cli.app, ["desempenho"])
+    assert r.exit_code == 2
+    assert "rag ingest" in r.output and "rag importar-provas" in r.output
+    assert not (ambiente / "data" / "rag.db").exists()
+
+
+def test_desempenho_sem_respostas(ambiente):
+    r = runner.invoke(cli.app, ["desempenho"])
+    assert r.exit_code == 0, r.output
+    assert "Nenhuma resposta registrada ainda." in r.output
+
+
+def test_desempenho_mostra_tema_banca_e_foco(ambiente):
+    from rag_concursos.storage import desempenho_db as ddb
+
+    qs = [_q(n) for n in range(1, 7)]
+    _semear(ambiente, qs, classificar={q.id: 1 for q in qs})
+    conn = ddb.connect(ambiente / "data" / "desempenho.db")
+    for i, q in enumerate(qs):
+        ddb.inserir_resposta(conn, None, q.id, "A" if i < 2 else "B", i < 2, ddb.agora_iso())
+    ddb.revisao_set(conn, qs[5].id, 0, ddb.agora_iso())
+    conn.commit()
+    conn.close()
+    r = runner.invoke(cli.app, ["desempenho"])
+    assert r.exit_code == 0, r.output
+    assert "Respondidas: 6 · Acertos: 2 (33%)" in r.output
+    assert "Por tema" in r.output and "SQL" in r.output
+    assert "Por banca" in r.output and "FGV" in r.output
+    assert "Foco sugerido:" in r.output and "DOC 01" in r.output
+    assert "Ainda não praticados:\n  nenhum" in r.output
+    assert "Em revisão: 1 questões" in r.output
+
+
+def test_servir_chama_uvicorn_em_localhost(ambiente, monkeypatch):
+    import sys
+    import types
+
+    import uvicorn
+
+    app_falso = object()
+    modulo = types.SimpleNamespace(create_app=lambda settings: app_falso)
+    monkeypatch.setitem(sys.modules, "rag_concursos.api.app", modulo)
+    chamadas = []
+    monkeypatch.setattr(uvicorn, "run", lambda app, **kw: chamadas.append((app, kw)))
+    assert runner.invoke(cli.app, ["servir"]).exit_code == 0
+    assert chamadas == [(app_falso, {"host": "127.0.0.1", "port": 8000})]
+    assert runner.invoke(cli.app, ["servir", "--host", "0.0.0.0", "--port", "9000"]).exit_code == 0
+    assert chamadas[1] == (app_falso, {"host": "0.0.0.0", "port": 9000})

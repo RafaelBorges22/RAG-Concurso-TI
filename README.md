@@ -4,9 +4,10 @@ Assistente de estudo para concursos de TI (Analista — Desenvolvimento de Siste
 (Retrieval-Augmented Generation) sobre 25 PDFs de material próprio. Ele responde perguntas **somente** com base no
 material e cita a fonte de cada afirmação (`DOC 08, p. 12, Teoria essencial`).
 
-> Status: **Planos 1 e 2 concluídos**: ingestão, busca híbrida e perguntas com citações via linha de comando;
-> importação das provas reais, classificação por tema e avaliação do RAG.
-> Próximas etapas: simulados e desempenho, questões geradas por IA, interface web e demo online.
+> Status: **Planos 1 a 3 concluídos**: ingestão, busca híbrida e perguntas com citações via linha de comando;
+> importação das provas reais, classificação por tema e avaliação do RAG; simulados, desempenho e revisão de erros
+> (pelo terminal e por uma API local).
+> Próximas etapas: interface web, questões geradas por IA e demo online.
 
 ## Como funciona
 
@@ -67,6 +68,43 @@ $ uv run rag buscar "ataque man-in-the-middle no Diffie-Hellman" --k 3
 
 > Rode os comandos a partir da raiz do projeto: o `.env` e as pastas `Documents/` e `data/` são relativos a ela.
 
+## Estudar
+
+Simulados com as questões do banco (provas reais e questões do material). Questões anuladas ou incompletas nunca
+entram; as de gabarito preliminar aparecem com o selo `gabarito preliminar`.
+
+```bash
+uv run rag simulado -n 10                       # 10 questões, uma por vez; "s" encerra e mantém as respostas
+uv run rag simulado --doc 1 --banca FGV         # filtros repetíveis: --doc, --banca, --origem prova|material|ia
+uv run rag simulado --distribuicao-real         # segue a proporção de temas das provas reais
+uv run rag simulado --revisao                   # só questões erradas que ainda estão na revisão
+uv run rag desempenho                           # acerto por tema e banca, foco sugerido, questões em revisão
+uv run rag servir                               # API local em http://127.0.0.1:8000 (--host, --port)
+```
+
+Uma questão errada entra na lista de revisão e sai depois de 2 acertos seguidos. O foco sugerido cruza o acerto
+baixo com a prioridade A/B/M do tema.
+
+O histórico (simulados, respostas e revisão) fica em `data/desempenho.db`, fora do git, e sobrevive a reconstruir o
+`rag.db`. Esses comandos não chamam o LLM; só `POST /api/perguntar` usa o LLM.
+
+Rotas da API (`rag servir`; o gabarito e o comentário só saem depois de a questão ser respondida):
+
+- `GET /api/filtros`
+- `POST /api/simulados`
+- `GET /api/simulados/{id}`
+- `POST /api/respostas`
+- `GET /api/desempenho`
+- `GET /api/revisao`
+- `POST /api/perguntar`
+
+Erros vêm como `{"detail": "texto"}` (inclusive os 422 de validação).
+
+Depois de rodar `rag ingest`, reinicie o `rag servir`: o índice de busca é carregado uma única vez. A primeira resposta
+depois de subir o servidor pode demorar, porque o modelo de embeddings é carregado nesse momento.
+
+A interface web que consome essa API é um plano posterior.
+
 ## Avaliação
 
 Mede o quanto o RAG ajuda em questões reais de prova.
@@ -125,7 +163,11 @@ src/rag_concursos/
   provas/                provas reais: configuração, extrator de questões, gabarito, importador
   classificacao.py       classificação das questões de prova por tema (DOC), com o LLM
   avaliacao.py           recuperação@k e acerto com/sem RAG; relatório em Markdown
-  cli.py                 comandos ingest / buscar / perguntar / importar-provas / classificar / avaliar
+  estudo/                simulados: seleção das questões, respostas e revisão, desempenho (lógica pura)
+  storage/desempenho_db.py  histórico de estudo em data/desempenho.db
+  api/                   API local (FastAPI) usada por `rag servir`
+  cli.py                 comandos ingest / buscar / perguntar / importar-provas / classificar / avaliar /
+                         simulado / desempenho / servir
 provas.yaml              provas reais: arquivos, banca, marcadores e formato de cada prova
 docs/superpowers/        design e planos de implementação
 ```

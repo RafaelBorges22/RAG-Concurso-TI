@@ -1,0 +1,278 @@
+"""Aplicação FastAPI: simulados, respostas, desempenho, revisão e perguntas ao material.
+
+Rotas sob `/api` (a raiz fica livre para a SPA). Só `/api/perguntar` chama o LLM.
+"""
+
+import logging
+import random
+import sqlite3
+import threading
+from collections.abc import Callable, Iterator
+from contextlib import closing, contextmanager
+
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+
+from rag_concursos.answer import answer_question
+from rag_concursos.api import schemas
+from rag_concursos.config import Settings
+from rag_concursos.estudo import apoio
+from rag_concursos.estudo.desempenho import _letra, acertou, calcular
+from rag_concursos.estudo.respostas import (
+    RespostaDuplicada,
+    RespostaInvalida,
+    ResultadoResposta,
+    questoes_em_revisao,
+    registrar_resposta,
+)
+from rag_concursos.estudo.selecao import Filtros, elegivel, selecionar
+from rag_concursos.index.embedder import E5Embedder, Embedder
+from rag_concursos.index.hybrid import HybridRetriever, build_retriever
+from rag_concursos.llm.client import LLMClient, LLMError, LLMUnavailable, build_llm
+from rag_concursos.material.models import Question, format_fonte
+from rag_concursos.storage import db
+from rag_concursos.storage import desempenho_db as ddb
+from rag_concursos.storage.desempenho_db import SimuladoRow
+
+log = logging.getLogger(__name__)
+
+def _embedder_padrao(settings: Settings) -> Embedder:
+    return E5Embedder(settings.embedding_model)
+
+
+class _Recursos:
+    """Embedder, retriever e LLM criados sob demanda, uma vez por app.
+
+    Falha ao montar o retriever (índice ausente) não fica guardada: a próxima requisição tenta de novo.
+    """
+
+    def __init__(self, settings: Settings, embedder_factory: Callable[[Settings], Embedder],
+                 llm_factory: Callable[[Settings], LLMClient]):
+        self.settings = settings
+        self._embedder_factory = embedder_factory
+        self._llm_factory = llm_factory
+        self._lock_retriever = threading.Lock()
+        self._lock_llm = threading.Lock()
+        self._embedder: Embedder | None = None
+        self._retriever: HybridRetriever | None = None
+        self._llm: LLMClient | None = None
+
+    def retriever(self) -> HybridRetriever:
+        """Levanta `RuntimeError` se o índice não existir."""
+        with self._lock_retriever:
+            if self._retriever is None:
+                if self._embedder is None:
+                    self._embedder = self._embedder_factory(self.settings)
+                with closing(db.connect(self.settings.db_path)) as conn:
+                    self._retriever = build_retriever(conn, self.settings.index_dir, self._embedder)
+            return self._retriever
+
+    def retriever_ou_none(self) -> HybridRetriever | None:
+        try:
+            return self.retriever()
+        except RuntimeError:
+            return None
+
+    def llm(self) -> LLMClient:
+        """Levanta `LLMUnavailable` se nenhum provedor estiver configurado."""
+        with self._lock_llm:
+            if self._llm is None:
+                self._llm = self._llm_factory(self.settings)
+            return self._llm
+
+
+@contextmanager
+def _bancos(settings: Settings) -> Iterator[tuple[sqlite3.Connection, sqlite3.Connection]]:
+    """Conexões de `rag.db` e `desempenho.db` desta requisição, abertas e fechadas na mesma thread."""
+    with closing(db.connect(settings.db_path)) as conn, closing(ddb.connect(settings.desempenho_db)) as dconn:
+        yield conn, dconn
+
+
+def _nome_tema(doc_id: int | None, temas: dict[int, tuple[str, str]]) -> str:
+    if doc_id is None:
+        return "Geral"
+    return temas[doc_id][0] if doc_id in temas else f"DOC {doc_id:02d}"
+
+
+def _publica(q: Question, temas: dict[int, tuple[str, str]]) -> dict:
+    return {"id": q.id, "origem": q.origem, "status": q.status, "banca": q.banca, "orgao": q.orgao,
+            "ano": q.ano, "doc_id": q.doc_id, "tema": _nome_tema(q.doc_id, temas),
+            "enunciado": q.enunciado, "alternativas": q.alternativas}
+
+
+def _resultado(r: ResultadoResposta, trechos: list[dict]) -> dict:
+    return {"questao_id": r.questao_id, "alternativa": r.alternativa, "correta": r.correta,
+            "gabarito": r.gabarito, "comentario": r.comentario, "status": r.status,
+            "em_revisao": r.em_revisao, "acertos_seguidos": r.acertos_seguidos, "trechos": trechos}
+
+
+def _linha(obj, *campos: str) -> dict:
+    """Campos da linha + `taxa` (propriedade das linhas de tema, banca e simulado; `asdict` não a inclui)."""
+    return {**{c: getattr(obj, c) for c in campos}, "taxa": obj.taxa}
+
+
+def _detail_de_validacao(exc: RequestValidationError) -> str:
+    """Erros do pydantic em texto: `campo: mensagem; ...` (caminho sem o `body` inicial)."""
+    partes = []
+    for erro in exc.errors():
+        loc = [str(p) for p in erro.get("loc", ())]
+        if loc and loc[0] == "body":
+            loc = loc[1:]
+        campo = ".".join(loc)
+        partes.append(f"{campo}: {erro.get('msg', '')}" if campo else str(erro.get("msg", "")))
+    return "; ".join(partes) or "Requisição inválida."
+
+
+def _simulado(sim: SimuladoRow, conn: sqlite3.Connection, dconn: sqlite3.Connection) -> dict:
+    """Monta o `Simulado`; respostas antigas vêm com o estado atual da revisão e sem trechos.
+
+    Questão que ainda existe fica listada qualquer que seja o status atual; a resposta usa o
+    gabarito/comentário atuais (podem ser `None` se ela virou incompleta ou anulada).
+    """
+    questoes = {q.id: q for q in db.load_questions(conn)}
+    temas = db.load_temas(conn)
+    respostas = {r.questao_id: r for r in ddb.listar_respostas(dconn, sim.id)}
+    revisao = {r.questao_id: r.acertos_seguidos for r in ddb.revisao_listar(dconn)}
+
+    itens, indisponiveis = [], []
+    for ordem, qid in enumerate(sim.questao_ids, start=1):
+        q = questoes.get(qid)
+        if q is None:
+            indisponiveis.append(qid)
+            continue
+        resposta = None
+        if qid in respostas:
+            r = respostas[qid]
+            resultado = ResultadoResposta(qid, r.alternativa, acertou(r, q), q.gabarito, q.comentario,
+                                          q.status, qid in revisao, revisao.get(qid, 0))
+            resposta = _resultado(resultado, [])
+        itens.append({**_publica(q, temas), "ordem": ordem, "resposta": resposta})
+    return {"id": sim.id, "criado_em": sim.criado_em, "filtros": sim.filtros,
+            "solicitadas": sim.filtros.get("quantidade", len(sim.questao_ids)),
+            "questoes": itens, "indisponiveis": indisponiveis}
+
+
+def _ou_none(valores: list | None) -> tuple | None:
+    return tuple(valores) if valores else None
+
+
+def create_app(settings: Settings, embedder_factory: Callable[[Settings], Embedder] | None = None,
+               llm_factory: Callable[[Settings], LLMClient] | None = None) -> FastAPI:
+    recursos = _Recursos(settings, embedder_factory or _embedder_padrao, llm_factory or build_llm)
+    app = FastAPI(title="RAG Concursos — estudo")
+    app.state.recursos = recursos
+
+    @app.exception_handler(RequestValidationError)
+    async def erro_de_validacao(_request: Request, exc: RequestValidationError) -> JSONResponse:
+        return JSONResponse(status_code=422, content={"detail": _detail_de_validacao(exc)})
+
+    @app.get("/api/filtros", response_model=schemas.Filtros)
+    def filtros() -> dict:
+        with _bancos(settings) as (conn, _):
+            elegiveis = [q for q in db.load_questions(conn) if elegivel(q)]
+            temas = db.load_temas(conn)
+        contagem: dict[int | None, int] = {}
+        for q in elegiveis:
+            contagem[q.doc_id] = contagem.get(q.doc_id, 0) + 1
+        return {
+            "temas": [{"doc_id": d, "tema": nome, "prioridade": _letra(prioridade),
+                       "questoes": contagem.get(d, 0)}
+                      for d, (nome, prioridade) in temas.items()],
+            "bancas": sorted({q.banca for q in elegiveis if q.banca}),
+            "origens": sorted({q.origem for q in elegiveis}),
+            "sem_tema": contagem.get(None, 0),
+        }
+
+    @app.post("/api/simulados", status_code=201, response_model=schemas.Simulado)
+    def criar_simulado(corpo: schemas.NovoSimulado) -> dict:
+        f = Filtros(doc_ids=_ou_none(corpo.doc_ids), bancas=_ou_none(corpo.bancas),
+                    origens=_ou_none(corpo.origens), quantidade=corpo.quantidade,
+                    distribuicao_real=corpo.distribuicao_real, somente_revisao=corpo.somente_revisao)
+        with _bancos(settings) as (conn, dconn):
+            questoes = db.load_questions(conn)
+            respondidas = {r.questao_id for r in ddb.listar_respostas(dconn)}
+            em_revisao = [r.questao_id for r in ddb.revisao_listar(dconn)]
+            try:
+                escolhidas = selecionar(questoes, f, respondidas, em_revisao, random.Random())
+            except ValueError as e:
+                raise HTTPException(422, str(e)) from e
+            sid = ddb.criar_simulado(dconn, f.to_dict(), [q.id for q in escolhidas], ddb.agora_iso())
+            return _simulado(ddb.carregar_simulado(dconn, sid), conn, dconn)
+
+    @app.get("/api/simulados/{simulado_id}", response_model=schemas.Simulado)
+    def ver_simulado(simulado_id: int) -> dict:
+        with _bancos(settings) as (conn, dconn):
+            sim = ddb.carregar_simulado(dconn, simulado_id)
+            if sim is None:
+                raise HTTPException(404, "Simulado não encontrado.")
+            return _simulado(sim, conn, dconn)
+
+    @app.post("/api/respostas", response_model=schemas.Resultado)
+    def responder(corpo: schemas.NovaResposta) -> dict:
+        with _bancos(settings) as (conn, dconn):
+            q = next((x for x in db.load_questions(conn) if x.id == corpo.questao_id), None)
+            if q is None:
+                raise HTTPException(404, "Questão não encontrada.")
+            if corpo.simulado_id is not None and ddb.carregar_simulado(dconn, corpo.simulado_id) is None:
+                raise HTTPException(404, "Simulado não encontrado.")
+            try:
+                r = registrar_resposta(dconn, q, corpo.alternativa, corpo.simulado_id, ddb.agora_iso())
+            except RespostaDuplicada as e:
+                raise HTTPException(409, str(e)) from e
+            except RespostaInvalida as e:
+                raise HTTPException(422, str(e)) from e
+        try:  # trechos são opcionais: a resposta já foi gravada e precisa voltar mesmo se a busca falhar
+            hits = apoio.trechos_de_apoio(q, recursos.retriever_ou_none())
+            trechos = [{"fonte": format_fonte(h.chunk.doc_id, h.chunk.secao, h.chunk.pagina_inicial,
+                                              h.chunk.pagina_final), "texto": h.chunk.texto} for h in hits]
+        except Exception as e:
+            log.warning("Busca de trechos de apoio falhou: %s: %s", type(e).__name__, e)
+            trechos = []
+        return _resultado(r, trechos)
+
+    @app.get("/api/desempenho", response_model=schemas.Desempenho)
+    def desempenho() -> dict:
+        with _bancos(settings) as (conn, dconn):
+            d = calcular(ddb.listar_respostas(dconn), ddb.listar_simulados(dconn),
+                         {q.id: q for q in db.load_questions(conn)}, db.load_temas(conn))
+        tema = ("doc_id", "tema", "prioridade", "respondidas", "acertos")
+        return {
+            "respondidas": d.respondidas,
+            "acertos": d.acertos,
+            "por_tema": [_linha(t, *tema) for t in d.por_tema],
+            "por_banca": [_linha(b, "banca", "respondidas", "acertos") for b in d.por_banca],
+            "historico": [_linha(s, "id", "criado_em", "total", "respondidas", "acertos")
+                          for s in d.historico],
+            "foco": [vars(i) for i in d.foco],
+            "nao_praticados": [_linha(t, *tema) for t in d.nao_praticados],
+        }
+
+    @app.get("/api/revisao", response_model=schemas.Revisao)
+    def revisao() -> dict:
+        with _bancos(settings) as (conn, dconn):
+            temas = db.load_temas(conn)
+            fila = questoes_em_revisao(dconn, {q.id: q for q in db.load_questions(conn)})
+        return {"questoes": [{**_publica(q, temas), "acertos_seguidos": row.acertos_seguidos,
+                              "ultima_tentativa": row.ultima_tentativa} for q, row in fila]}
+
+    @app.post("/api/perguntar", response_model=schemas.RespostaPergunta)
+    def perguntar(corpo: schemas.NovaPergunta) -> dict:
+        try:
+            retriever = recursos.retriever()
+        except RuntimeError as e:
+            raise HTTPException(503, str(e)) from e
+        try:
+            llm = recursos.llm()
+            with closing(db.connect(settings.db_path)) as conn:
+                resposta = answer_question(corpo.pergunta, retriever, llm, conn, k=settings.top_k,
+                                           doc_ids=corpo.doc_ids or None, secoes=corpo.secoes or None)
+        except LLMUnavailable as e:
+            raise HTTPException(503, str(e)) from e
+        except LLMError as e:
+            raise HTTPException(502, str(e)) from e
+        return {"texto": resposta.texto, "recusou": resposta.recusou, "sem_citacao": resposta.sem_citacao,
+                "citacoes": [{"n": c.n, "fonte": c.label(), "doc_id": c.doc_id, "tema": c.tema}
+                             for c in resposta.citacoes]}
+
+    return app

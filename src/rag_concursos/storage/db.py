@@ -180,3 +180,9 @@ def lote_get(conn: sqlite3.Connection, chave: str) -> str | None:
 def lote_put(conn: sqlite3.Connection, chave: str, valor: str) -> None:
     with conn:
         conn.execute("INSERT OR REPLACE INTO lote_cache VALUES (?, ?)", (chave, valor))
+
+
+def load_temas(conn: sqlite3.Connection) -> dict[int, tuple[str, str]]:
+    """`doc_id → (tema, prioridade)` dos documentos ingeridos."""
+    return {r["doc_id"]: (r["tema"], r["prioridade"])
+            for r in conn.execute("SELECT doc_id, tema, prioridade FROM documentos ORDER BY doc_id")}
