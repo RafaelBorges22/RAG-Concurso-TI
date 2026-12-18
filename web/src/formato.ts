@@ -83,3 +83,11 @@ export function segmentarResposta(texto: string, citacoes: Citacao[]): Segmento[
 export function progressoRevisao(acertos: number): string {
   return `${acertos} de 2 acertos seguidos`;
 }
+
+/**
+ * Desfaz as quebras de linha que o PDF põe no meio das frases: junta a linha seguinte quando ela começa
+ * com minúscula e a anterior não termina em pontuação. Itens, parágrafos e listas continuam separados.
+ */
+export function juntarLinhas(texto: string): string {
+  return texto.replace(/([^\n.:;?!])[ \t]*\n(?=[a-zà-öø-ÿ])/g, "$1 ");
+}

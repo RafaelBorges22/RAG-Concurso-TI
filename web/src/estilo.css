@@ -1,27 +1,30 @@
-/* Estilo global: uma coluna central, fontes do sistema (nada externo: a página funciona offline). */
+/* Estilo global: "folha de respostas". Papel frio, grafite e caneta azul; as alternativas são as
+   bolinhas do cartão-resposta. Só fontes do sistema (nada externo: a página funciona offline). */
 
 :root {
-  --texto: #1d2733;
-  --texto-suave: #55616e;
-  --fundo: #f6f7f9;
+  --texto: #23272e; /* grafite */
+  --texto-suave: #5a6270;
+  --fundo: #eef1f0; /* papel de prova, frio */
   --superficie: #ffffff;
-  --borda: #d5dbe2;
-  --primaria: #1f4e79;
-  --primaria-clara: #e3edf7;
-  --erro: #9b1c1c;
-  --erro-fundo: #fdecec;
+  --borda: #cfd6d4;
+  --primaria: #2341a8; /* caneta esferográfica azul */
+  --primaria-escura: #182f7d;
+  --primaria-clara: #e6ebfa;
+  --erro: #b3261e; /* caneta vermelha da correção */
+  --erro-fundo: #fbeceb;
   --aviso: #7a4b00;
   --aviso-fundo: #fff4dc;
-  --ok: #1d6b38;
-  --ok-fundo: #e5f4ea;
-  --raio: 8px;
+  --ok: #1b7348;
+  --ok-fundo: #e4f3ea;
+  --raio: 6px;
   --toque: 44px;
+  --fonte-titulo: Bahnschrift, "DIN Alternate", "Arial Narrow", system-ui, sans-serif;
 
   color: var(--texto);
   background: var(--fundo);
   font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   font-size: 16px;
-  line-height: 1.5;
+  line-height: 1.55;
   -webkit-text-size-adjust: 100%;
 }
 
@@ -36,15 +39,23 @@ body {
   min-width: 320px;
 }
 
+h1,
+h2,
+h3 {
+  font-family: var(--fonte-titulo);
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
 h1 {
-  font-size: 1.6rem;
-  line-height: 1.25;
-  margin: 0 0 1rem;
+  font-size: 2rem;
+  line-height: 1.15;
+  margin: 0 0 1.25rem;
 }
 
 h2 {
-  font-size: 1.2rem;
-  margin: 1.5rem 0 0.75rem;
+  font-size: 1.3rem;
+  margin: 2rem 0 0.75rem;
 }
 
 a {
@@ -60,6 +71,7 @@ a {
 
 .topo {
   background: var(--superficie);
+  border-top: 4px solid var(--primaria);
   border-bottom: 1px solid var(--borda);
 }
 
@@ -75,10 +87,25 @@ a {
 }
 
 .marca {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
   margin-block: 0;
-  padding-top: 0.5rem;
-  font-weight: 700;
-  color: var(--primaria);
+  padding-top: 0.75rem;
+  font-family: var(--fonte-titulo);
+  font-size: 1.15rem;
+  font-weight: 600;
+  color: var(--texto);
+}
+
+/* Uma bolinha do cartão-resposta já marcada: o mesmo gesto das alternativas. */
+.marca::before {
+  content: "";
+  width: 1rem;
+  height: 1rem;
+  border-radius: 50%;
+  background: var(--primaria);
+  box-shadow: 0 0 0 3px var(--primaria-clara);
 }
 
 .nav {
@@ -103,9 +130,10 @@ a {
 }
 
 .nav a.ativo {
-  background: var(--primaria-clara);
   color: var(--primaria);
   font-weight: 600;
+  box-shadow: inset 0 -3px 0 var(--primaria);
+  border-radius: var(--raio) var(--raio) 0 0;
 }
 
 .conteudo {
@@ -149,6 +177,10 @@ button {
   background: var(--primaria);
   color: #fff;
   cursor: pointer;
+}
+
+button:not(:disabled):hover {
+  background: var(--primaria-escura);
 }
 
 button:disabled {
@@ -364,6 +396,16 @@ button.link {
   text-decoration: underline;
 }
 
+button.secundario:not(:disabled):hover,
+.erro button:not(:disabled):hover {
+  background: var(--primaria-clara);
+}
+
+button.link:not(:disabled):hover {
+  background: none;
+  color: var(--primaria-escura);
+}
+
 /* --- Simulado --- */
 
 .simulado-topo h1 {
@@ -372,8 +414,25 @@ button.link {
 
 .progresso {
   width: 100%;
-  height: 0.6rem;
+  height: 0.5rem;
   accent-color: var(--primaria);
+  appearance: none;
+  border: none;
+  border-radius: 999px;
+  background: var(--primaria-clara);
+  overflow: hidden;
+}
+
+.progresso::-webkit-progress-bar {
+  background: var(--primaria-clara);
+}
+
+.progresso::-webkit-progress-value {
+  background: var(--primaria);
+}
+
+.progresso::-moz-progress-bar {
+  background: var(--primaria);
 }
 
 .questao {
@@ -431,9 +490,48 @@ button.link {
   opacity: 0.7;
 }
 
+/* A bolinha do cartão-resposta: vazia, preenchida pela caneta ao escolher, corrigida depois. */
 .alternativa .letra {
-  font-weight: 700;
-  min-width: 1.25rem;
+  flex: 0 0 auto;
+  display: inline-grid;
+  place-items: center;
+  width: 1.9rem;
+  height: 1.9rem;
+  border: 2px solid var(--texto-suave);
+  border-radius: 50%;
+  font-family: var(--fonte-titulo);
+  font-weight: 600;
+  font-size: 0.95rem;
+  color: var(--texto-suave);
+  background: var(--superficie);
+  transition: background-color 0.15s, color 0.15s, border-color 0.15s;
+}
+
+.alternativa:not(:disabled):hover .letra {
+  border-color: var(--primaria);
+  color: var(--primaria);
+}
+
+.alternativa.escolhida .letra {
+  background: var(--primaria);
+  border-color: var(--primaria);
+  color: #fff;
+}
+
+.alternativa.certa .letra {
+  background: var(--ok);
+  border-color: var(--ok);
+  color: #fff;
+}
+
+.alternativa.errada .letra {
+  background: var(--erro);
+  border-color: var(--erro);
+  color: #fff;
+}
+
+.alternativa {
+  align-items: center;
 }
 
 .alternativa-texto {
@@ -452,6 +550,12 @@ button.link {
   background: var(--erro-fundo);
   border-color: var(--erro);
   border-width: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .alternativa .letra {
+    transition: none;
+  }
 }
 
 .marcador {
@@ -628,4 +732,7 @@ summary {
 
 .lista-revisao {
   margin-top: 1rem;
+}
+html {
+  scrollbar-gutter: stable;
 }

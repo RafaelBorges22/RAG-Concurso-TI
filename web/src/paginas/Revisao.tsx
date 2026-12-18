@@ -2,7 +2,7 @@ import { api } from "../api";
 import Carregando from "../componentes/Carregando";
 import Erro from "../componentes/Erro";
 import Selos from "../componentes/Selos";
-import { progressoRevisao } from "../formato";
+import { juntarLinhas, progressoRevisao } from "../formato";
 import { usarCarga } from "../usarCarga";
 import { usarCriarSimulado } from "../usarCriarSimulado";
 
@@ -64,7 +64,7 @@ export default function Revisao() {
           <li key={q.id} className="item-revisao">
             <Selos questao={q} />
             <p className="questao-tema">{q.tema}</p>
-            <p className="enunciado">{truncar(q.enunciado)}</p>
+            <p className="enunciado">{truncar(juntarLinhas(q.enunciado))}</p>
             <p className="contagem">{progressoRevisao(q.acertos_seguidos)}</p>
           </li>
         ))}

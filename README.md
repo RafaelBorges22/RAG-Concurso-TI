@@ -11,6 +11,8 @@ material e cita a fonte de cada afirmação (`DOC 08, p. 12, Teoria essencial`).
 
 ## Como funciona
 
+Explicação didática com diagramas interativos: [`docs/como-funciona.html`](docs/como-funciona.html) (abra no navegador).
+
 ```
 Documents/*.pdf ──► ingestão (limpeza, 7 seções, trechos, metadados) ──► SQLite (trechos + 230 questões)
                                      │

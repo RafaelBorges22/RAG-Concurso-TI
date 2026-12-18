@@ -1,4 +1,4 @@
-import { progressoRevisao } from "../formato";
+import { juntarLinhas, progressoRevisao } from "../formato";
 import type { QuestaoPublica, Resultado } from "../tipos";
 import Selos from "./Selos";
 
@@ -16,7 +16,7 @@ export default function Questao({ questao, resposta, onResponder, desabilitada }
     <article className="questao">
       <Selos questao={questao} />
       <p className="questao-tema">{questao.tema}</p>
-      <p className="enunciado">{questao.enunciado}</p>
+      <p className="enunciado">{juntarLinhas(questao.enunciado)}</p>
       <ul className="alternativas">
         {letras.map((letra) => {
           const escolhida = resposta?.alternativa === letra;
@@ -35,7 +35,7 @@ export default function Questao({ questao, resposta, onResponder, desabilitada }
                 onClick={() => onResponder(letra)}
               >
                 <span className="letra">{letra}</span>{" "}
-                <span className="alternativa-texto">{questao.alternativas[letra]}</span>
+                <span className="alternativa-texto">{juntarLinhas(questao.alternativas[letra])}</span>
                 {escolhida && <span className="marcador"> Sua resposta</span>}
                 {certa && <span className="marcador"> Gabarito</span>}
               </button>

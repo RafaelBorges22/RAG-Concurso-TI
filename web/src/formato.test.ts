@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { dataCurta, pct, progressoRevisao, rotuloOrigem, segmentarResposta, selos } from "./formato";
+import { dataCurta, juntarLinhas, pct, progressoRevisao, rotuloOrigem, segmentarResposta, selos } from "./formato";
 
 describe("pct", () => {
   it("formata taxa", () => expect(pct(0.756)).toBe("76%"));
@@ -91,5 +91,22 @@ describe("rotuloOrigem", () => {
     expect(rotuloOrigem("prova")).toBe("Prova real");
     expect(rotuloOrigem("ia")).toBe("Gerada por IA");
     expect(rotuloOrigem("outra")).toBe("outra");
+  });
+});
+
+describe("juntarLinhas", () => {
+  it("junta quebras do PDF no meio da frase", () => {
+    expect(juntarLinhas("40% no sistema B. Sabe-se\nque 10% dos chamados\nsão críticos.")).toBe(
+      "40% no sistema B. Sabe-se que 10% dos chamados são críticos.",
+    );
+  });
+
+  it("mantém quebras depois de pontuação, antes de maiúscula e parágrafos", () => {
+    const texto = "Considere:\nI. primeiro item\nII. segundo item.\n\nnovo parágrafo";
+    expect(juntarLinhas(texto)).toBe(texto);
+  });
+
+  it("não mexe em texto sem quebra", () => {
+    expect(juntarLinhas("SELECT * FROM t")).toBe("SELECT * FROM t");
   });
 });

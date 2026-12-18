@@ -1,0 +1,425 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Como o RAG Concursos funciona</title>
+<meta name="claude:search" content="Explicação didática de um assistente de estudo para concursos de TI construído como RAG. Um diagrama interativo percorre passo a passo a preparação do material e o caminho de uma pergunta, da busca híbrida com fusão RRF até a resposta com citações. Também mostra simulados, revisão de erros, a API e a interface web, num visual de folha de respostas em azul caneta.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Semi+Condensed:wght@600&family=Barlow:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;
+  --bg:light-dark(#eef1f0,#10141b);--paper:light-dark(#ffffff,#181d26);--ink:light-dark(#23272e,#e4e8ee);
+  --muted:light-dark(#5a6270,#9aa3b2);--line:light-dark(#cfd6d4,#2d3442);--pen:light-dark(#2341a8,#8fa3ff);
+  --pen-soft:light-dark(#e6ebfa,#232c4a);--ok:light-dark(#1b7348,#5fd39a);--err:light-dark(#b3261e,#ff8a80);
+  --band:light-dark(#2341a8,#1b2a66)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:72px}
+body{margin:0;background:var(--bg);color:var(--ink);font:16.5px/1.6 Barlow,system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:"Barlow Semi Condensed",Bahnschrift,"Arial Narrow",sans-serif;font-weight:600;line-height:1.08;margin:0}
+h1{font-size:clamp(34px,5vw,52px)}
+h2{font-size:clamp(26px,3.2vw,36px);margin-bottom:14px}
+h3{font-size:21px;margin:22px 0 6px}
+p{margin:0 0 12px;max-width:68ch}
+a{color:var(--pen)}
+code{font-family:Consolas,"SF Mono",monospace;font-size:.92em;background:var(--pen-soft);padding:1px 5px;border-radius:4px;overflow-wrap:anywhere}
+.band{padding-block:clamp(28px,4vw,60px);padding-inline:max(5vw,16px)}
+.wrap{max-width:1180px;margin-inline:auto}
+header.band{background:var(--band);color:#fff;padding-bottom:28px}
+header p{color:#dfe6ff;font-size:18px;max-width:62ch;margin-top:14px}
+header .dot{display:inline-block;width:.62em;height:.62em;border-radius:50%;background:#fff;box-shadow:0 0 0 .14em #ffffff55;margin-right:.3em;vertical-align:.08em}
+nav.scroll{display:flex;gap:6px;overflow-x:auto;padding:10px max(5vw,16px);background:var(--paper);border-bottom:1px solid var(--line);position:sticky;top:0;z-index:5}
+nav.scroll a{flex:none;text-decoration:none;color:var(--ink);padding:10px 12px;border-radius:6px;font-weight:500}
+nav.scroll a:hover{background:var(--pen-soft);color:var(--pen)}
+@media(max-width:900px){nav.scroll{position:static}}
+.hero{background:var(--paper);border-bottom:1px solid var(--line)}
+.tabs{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 14px}
+button{font:inherit;min-height:44px;padding:8px 16px;border-radius:6px;border:1px solid var(--pen);background:var(--paper);color:var(--pen);cursor:pointer;font-weight:500}
+button[aria-pressed=true],button.main{background:var(--pen);color:var(--paper)}
+button:disabled{opacity:.45;cursor:not-allowed}
+button:focus-visible,a:focus-visible{outline:3px solid var(--pen);outline-offset:2px}
+.fig{overflow-x:auto}
+svg{display:block;width:100%;height:auto}
+.flow{min-width:760px}
+.node rect{fill:var(--paper);stroke:var(--line);stroke-width:1.5}
+.node text{fill:var(--muted);font:500 13px Barlow,sans-serif}
+.node.on rect{fill:var(--pen);stroke:var(--pen)}
+.node.on text{fill:var(--paper)}
+.node.done rect{stroke:var(--pen);fill:var(--pen-soft)}
+.node.done text{fill:var(--ink)}
+.edge{stroke:var(--line);stroke-width:1.6;fill:none}
+.edge.on{stroke:var(--pen);stroke-width:2.6}
+.edge.dash{stroke-dasharray:5 5}
+.lane{fill:var(--muted);font:600 13px Barlow,sans-serif}
+.elab{fill:var(--muted);font:12px Barlow,sans-serif}
+.node,.edge{transition:fill .2s,stroke .2s}
+@media(prefers-reduced-motion:reduce){.node,.edge,.node rect{transition:none}}
+.step{display:grid;grid-template-columns:auto minmax(0,1fr);gap:16px;align-items:start;margin-top:18px;padding:16px 18px;border:1px solid var(--line);border-radius:8px;background:var(--bg)}
+.step .n{font:600 30px/1 "Barlow Semi Condensed",sans-serif;color:var(--pen);min-width:2.2ch}
+.step h3{margin:0 0 4px}
+.step p{margin:0}
+.ctrl{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px;align-items:center}
+.ctrl span{color:var(--muted);font-size:14px}
+figcaption{color:var(--muted);font-size:14.5px;margin-top:10px;max-width:80ch}
+section.band:nth-of-type(even){background:var(--paper)}
+.cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr));gap:28px 48px;align-items:start}
+ol.steps{margin:0;padding-left:1.3em}
+ol.steps li{margin-bottom:8px;padding-left:4px}
+ol.steps li::marker{color:var(--pen);font-weight:600}
+.rank{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,230px),1fr));gap:20px}
+.rank ol{margin:6px 0 0;padding-left:1.4em}
+.rank li{padding:3px 0}
+.bars .row{display:grid;grid-template-columns:minmax(0,11em) minmax(0,1fr) 4.2em;gap:10px;align-items:center;padding:5px 0}
+.bars .lab{font-size:14.5px}
+.bars .bar{height:14px;border-radius:7px;background:var(--pen-soft);overflow:hidden}
+.bars .bar i{display:block;height:100%;background:var(--pen);border-radius:7px}
+.bars .row.out .bar i{background:var(--muted);opacity:.45}
+.bars .row.out .lab{color:var(--muted)}
+.bars .val{font-variant-numeric:tabular-nums;font-size:14px;text-align:right}
+.note{font-size:14px;color:var(--muted)}
+.big{font:600 clamp(40px,6vw,64px)/1 "Barlow Semi Condensed",sans-serif;color:var(--pen)}
+.facts{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,170px),1fr));gap:18px;margin:18px 0 6px}
+.facts div{border-top:3px solid var(--pen);padding-top:8px}
+.facts span{display:block;color:var(--muted);font-size:14.5px}
+.chip{display:inline-block;border:1px solid var(--line);border-radius:99px;padding:1px 10px;font-size:14px;margin:2px 4px 2px 0;background:var(--paper)}
+table{border-collapse:collapse;width:100%;background:var(--paper)}
+th,td{text-align:left;padding:10px 12px;border-bottom:1px solid var(--line);vertical-align:top}
+th{font-weight:600}
+.state rect{fill:var(--paper);stroke:var(--line);stroke-width:1.5}
+.state text,.st{fill:var(--ink);font:500 13.5px Barlow,sans-serif}
+.state.pen rect{stroke:var(--pen);fill:var(--pen-soft)}
+.state.ok rect{stroke:var(--ok)}
+.state.err rect{stroke:var(--err)}
+.lok{fill:var(--ok);font:600 12.5px Barlow,sans-serif}
+.lerr{fill:var(--err);font:600 12.5px Barlow,sans-serif}
+.aok{stroke:var(--ok);stroke-width:2;fill:none}
+.aerr{stroke:var(--err);stroke-width:2;fill:none}
+.aink{stroke:var(--muted);stroke-width:1.6;fill:none}
+footer.band{background:var(--band);color:#dfe6ff;font-size:14.5px}
+@media(max-width:600px){table{font-size:14px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;white-space:normal;color:var(--muted)}.stack td:empty{display:none}}
+</style>
+<script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
+</head>
+<body>
+
+<header class="band">
+  <div class="wrap">
+    <h1><span class="dot" aria-hidden="true"></span>Como o RAG Concursos funciona</h1>
+    <p>Uma prova com consulta: antes de responder, o sistema procura no seu material os trechos que tratam do assunto, entrega só esses trechos ao LLM e exige que ele diga de onde tirou cada afirmação.</p>
+  </div>
+</header>
+
+<nav class="scroll" aria-label="Seções">
+  <a href="#mapa">Mapa</a><a href="#ingestao">Ingestão</a><a href="#indice">Índice</a><a href="#busca">Busca híbrida</a><a href="#perguntar">Perguntar</a><a href="#provas">Provas reais</a><a href="#estudo">Estudo</a><a href="#web">API e interface</a><a href="#arquivos">Onde fica</a>
+</nav>
+
+<section class="band hero" id="mapa">
+  <div class="wrap">
+    <div class="tabs" role="group" aria-label="Escolha o percurso">
+      <button id="t-uso" aria-pressed="true">Caminho de uma pergunta</button>
+      <button id="t-prep" aria-pressed="false">Preparação do material</button>
+    </div>
+    <figure style="margin:0">
+      <div class="fig">
+        <svg id="flow" class="flow" viewBox="0 0 1000 390" role="img" aria-label="Duas faixas: em cima, a preparação transforma 25 PDFs em trechos, banco SQLite e índice de busca; embaixo, uma pergunta passa por cache, busca por significado e por palavra, fusão RRF, LLM e conferência de citações até virar resposta com fontes."></svg>
+      </div>
+      <div class="step" aria-live="polite">
+        <div class="n" id="s-n">1</div>
+        <div><h3 id="s-t"></h3><p id="s-p"></p></div>
+      </div>
+      <div class="ctrl">
+        <button id="b-prev">Anterior</button>
+        <button id="b-next" class="main">Próximo passo</button>
+        <span id="s-c"></span>
+      </div>
+      <figcaption>A faixa de cima roda uma vez (e de novo só para PDFs que mudaram). A de baixo roda a cada pergunta e lê o índice que a de cima produziu. Use as setas do teclado para avançar e voltar.</figcaption>
+    </figure>
+  </div>
+</section>
+
+<section class="band" id="ingestao">
+  <div class="wrap cols">
+    <div>
+      <h2>Ingestão: o material vira 499 trechos etiquetados</h2>
+      <p>Todo PDF segue o mesmo esqueleto de 7 seções. O comando <code>rag ingest</code> aproveita isso em vez de picotar o texto às cegas.</p>
+      <p>Trechos pequenos existem por dois motivos: um PDF inteiro não cabe no pedido ao LLM, e a busca acerta mais quando compara pedaços do tamanho de uma ideia.</p>
+      <p>O processo é incremental: cada PDF tem uma impressão digital (hash). Só os novos, alterados ou removidos são reprocessados.</p>
+    </div>
+    <div>
+      <ol class="steps">
+        <li><b>Extrai o texto</b> página por página e remove cabeçalho e rodapé repetidos.</li>
+        <li><b>Acha as 7 seções</b>: Mapa do tema, Teoria essencial, Tabelas de comparação, Pegadinhas de banca, Questões inéditas, Resumo de revisão, Checklist.</li>
+        <li><b>Divide em trechos</b> respeitando as seções, sem nunca cortar uma pegadinha ao meio.</li>
+        <li><b>Etiqueta cada trecho</b> com DOC, tema, prioridade A/B/M, seção e páginas. É daí que sai a citação <code>DOC 08, p. 12, Teoria essencial</code>.</li>
+        <li><b>Extrai as questões inéditas</b> da seção 5 e casa cada uma com o gabarito comentado.</li>
+        <li><b>Grava tudo</b> no SQLite, em <code>data/rag.db</code>.</li>
+      </ol>
+      <div class="facts">
+        <div><b class="big">25</b><span>PDFs de material</span></div>
+        <div><b class="big">7</b><span>seções por PDF</span></div>
+        <div><b class="big">499</b><span>trechos indexados</span></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="band" id="indice">
+  <div class="wrap">
+    <h2>Índice: duas buscas, porque cada uma enxerga uma coisa</h2>
+    <div class="cols">
+      <div>
+        <h3>Por significado (embeddings)</h3>
+        <p>Um embedding é uma lista de números que representa o sentido de um texto: textos de sentido parecido ficam com números parecidos. O modelo <code>multilingual-e5-small</code> roda no seu computador, na CPU, de graça. Cada trecho vira um vetor guardado em <code>data/index/</code>.</p>
+        <p>Acerta quando as palavras mudam mas a ideia é a mesma: "interceptar a comunicação entre duas partes" encontra "man-in-the-middle".</p>
+      </div>
+      <div>
+        <h3>Por palavra exata (BM25)</h3>
+        <p>A busca clássica: conta as palavras em comum com a pergunta e dá mais peso às raras.</p>
+        <p>Acerta onde a busca por significado dilui o termo: <code>UNION ALL</code>, <code>LGPD</code>, <code>art. 37</code>. Termos técnicos exatos são justamente o que a banca cobra.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="band" id="busca">
+  <div class="wrap">
+    <h2>Busca híbrida: a fusão RRF premia quem vai bem nas duas</h2>
+    <p>Cada trecho ganha <code>1 / (60 + posição)</code> em cada ranking, e os pontos são somados. Não importa a escala de cada busca, só a posição. Saem os 5 melhores.</p>
+    <div class="rank" style="margin:18px 0 22px">
+      <div><b>Ranking por significado</b><ol id="r-a"></ol></div>
+      <div><b>Ranking BM25</b><ol id="r-b"></ol></div>
+    </div>
+    <div class="bars" id="bars" role="img" aria-label="Pontuação RRF de cada trecho, do maior para o menor; os cinco primeiros seguem para o LLM."></div>
+    <p class="note" style="margin-top:10px">Rankings ilustrativos para a pergunta "diferença entre UNION e UNION ALL". As pontuações são calculadas na página com a fórmula real (k = 60). Em cinza, o que fica de fora do top-5.</p>
+  </div>
+</section>
+
+<section class="band" id="perguntar">
+  <div class="wrap cols">
+    <div>
+      <h2>Perguntar: o LLM só pode usar o que recebeu</h2>
+      <p>Os 5 trechos vão numerados de [1] a [5], junto com uma instrução rígida: responda em português, só com estes trechos, cite o número de cada um, e se não der, responda exatamente "O material não cobre esta pergunta."</p>
+      <p>O LLM é chamado pela API gratuita do Gemini. Se a cota acabar, a mesma pergunta vai para a Groq (fallback, na ordem de <code>LLM_PROVIDERS</code>).</p>
+    </div>
+    <div>
+      <h3>O que acontece com a resposta</h3>
+      <ol class="steps">
+        <li>Cada <code>[n]</code> é conferido. Um <code>[7]</code> inventado é descartado.</li>
+        <li>Formatos de outros modelos, como <code>【3†L31】</code> ou <code>【3】</code>, viram <code>[3]</code>.</li>
+        <li>Sem nenhuma citação, a resposta ganha o aviso "Resposta sem citação do material: confira antes de confiar."</li>
+        <li>Sem base no material, a tela mostra a recusa como aviso, sem lista de fontes.</li>
+        <li>A resposta fica no cache, chaveada pela pergunta normalizada e pelos filtros. Repetir não gasta cota.</li>
+      </ol>
+    </div>
+  </div>
+</section>
+
+<section class="band" id="provas">
+  <div class="wrap">
+    <h2>Provas reais: banco de questões e medida de qualidade</h2>
+    <p>As 7 provas e gabaritos ficam em <code>ProvasEGabaritos/</code>, fora do git, porque os PDFs têm marca d'água com dados de quem baixou. O <code>provas.yaml</code> descreve cada uma: arquivos, banca, ano e qual bloco do gabarito é o do cargo.</p>
+    <div class="cols" style="margin-top:8px">
+      <div>
+        <h3><code>rag importar-provas</code></h3>
+        <p>Separa enunciado e alternativas, lê o gabarito do bloco certo e dá um status a cada questão:</p>
+        <p><span class="chip">ok</span><span class="chip">preliminar: selo "gabarito preliminar"</span><span class="chip">anulada</span><span class="chip">incompleta: depende de figura ou texto ausente</span></p>
+        <p>Anuladas e incompletas nunca entram em simulado. Na dúvida, descarta.</p>
+      </div>
+      <div>
+        <h3><code>rag classificar</code></h3>
+        <p>O LLM lê cada questão e diz a qual DOC (tema) ela pertence. Roda uma vez e o resultado fica salvo. Sem confiança suficiente, a questão vai para "Geral" em vez de arriscar o tema errado.</p>
+      </div>
+      <div>
+        <h3><code>rag avaliar</code></h3>
+        <p>Mede duas coisas e grava em <code>docs/avaliacao.md</code>: se a busca traz um trecho do DOC certo entre os 5 primeiros, e se o LLM acerta mais a questão com os trechos do que sem eles.</p>
+        <p class="note">Avaliação in-sample: o material foi escrito a partir dessas mesmas provas, então os números tendem a ser otimistas.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="band" id="estudo">
+  <div class="wrap">
+    <h2>Estudo: simulados, revisão e desempenho, sem LLM</h2>
+    <div class="cols">
+      <div>
+        <p><b>Simulado.</b> Escolhe questões elegíveis por tema, banca, origem e quantidade. "Distribuição real" imita a proporção de temas das provas; "Só revisão" pega só as que você errou.</p>
+        <p><b>Resposta.</b> Letra minúscula vira maiúscula; letra que não existe na questão é recusada. Responder duas vezes a mesma questão do mesmo simulado é recusado (erro 409): é a proteção contra o clique duplo. Depois de responder aparecem gabarito, comentário e trechos do material, vindos da mesma busca híbrida.</p>
+        <p><b>Desempenho.</b> Acerto por tema e por banca. O foco sugerido cruza acerto baixo com prioridade alta: errar muito num tema A pesa mais que num tema M.</p>
+        <p class="note">O histórico fica em <code>data/desempenho.db</code>, separado do <code>rag.db</code>: reconstruir o banco de questões não apaga o que você estudou.</p>
+      </div>
+      <figure style="margin:0">
+        <div class="fig">
+          <svg viewBox="0 0 520 300" style="min-width:420px" role="img" aria-label="Ciclo da revisão: errar coloca a questão na revisão com 0 de 2 acertos; um acerto leva a 1 de 2; o segundo acerto seguido tira a questão da revisão; um erro em qualquer ponto volta a 0 de 2.">
+            <defs>
+              <marker id="mo" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="var(--ok)"/></marker>
+              <marker id="me" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="var(--err)"/></marker>
+            </defs>
+            <g class="state err"><rect x="10" y="30" width="120" height="52" rx="8"/><text x="70" y="61" text-anchor="middle">Errou a questão</text></g>
+            <g class="state pen"><rect x="200" y="30" width="120" height="52" rx="8"/><text x="260" y="53" text-anchor="middle">Na revisão</text><text x="260" y="71" text-anchor="middle">0 de 2</text></g>
+            <g class="state pen"><rect x="200" y="200" width="120" height="52" rx="8"/><text x="260" y="223" text-anchor="middle">Na revisão</text><text x="260" y="241" text-anchor="middle">1 de 2</text></g>
+            <g class="state ok"><rect x="390" y="200" width="120" height="52" rx="8"/><text x="450" y="231" text-anchor="middle">Sai da revisão</text></g>
+            <path class="aerr" d="M130 56H198" marker-end="url(#me)"/><text class="lerr" x="164" y="48" text-anchor="middle">entra</text>
+            <path class="aok" d="M240 82V198" marker-end="url(#mo)"/><text class="lok" x="232" y="145" text-anchor="end">acertou</text>
+            <path class="aerr" d="M280 198V84" marker-end="url(#me)"/><text class="lerr" x="288" y="145">errou: volta a 0</text>
+            <path class="aok" d="M320 226H388" marker-end="url(#mo)"/><text class="lok" x="354" y="218" text-anchor="middle">acertou</text>
+            <path class="aerr" d="M320 44C380 0 380 100 322 70" marker-end="url(#me)"/><text class="lerr" x="384" y="54">errou de novo</text>
+          </svg>
+        </div>
+        <figcaption>Uma questão errada só sai da revisão depois de dois acertos seguidos.</figcaption>
+      </figure>
+    </div>
+  </div>
+</section>
+
+<section class="band" id="web">
+  <div class="wrap">
+    <h2>API e interface: três camadas, como num restaurante</h2>
+    <figure style="margin:0 0 18px">
+      <div class="fig">
+        <svg viewBox="0 0 1000 250" style="min-width:720px" role="img" aria-label="O navegador com React envia pedidos HTTP com JSON ao FastAPI; o FastAPI chama a lógica de estudo, que usa desempenho.db, e o answer.py, que usa a busca no rag.db e no índice e chama o LLM.">
+          <defs><marker id="ma" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="currentColor"/></marker></defs>
+          <g style="color:var(--muted)">
+            <g class="state pen"><rect x="10" y="70" width="210" height="110" rx="8"/><text x="115" y="104" text-anchor="middle">Navegador (o salão)</text><text x="115" y="128" text-anchor="middle">React: 4 telas</text><text x="115" y="150" text-anchor="middle">api.ts fala com o servidor</text></g>
+            <g class="state pen"><rect x="330" y="70" width="210" height="110" rx="8"/><text x="435" y="104" text-anchor="middle">FastAPI (o garçom)</text><text x="435" y="128" text-anchor="middle">rotas /api/...</text><text x="435" y="150" text-anchor="middle">entrega também o web/dist</text></g>
+            <g class="state"><rect x="650" y="10" width="160" height="56" rx="8"/><text x="730" y="35" text-anchor="middle">estudo/</text><text x="730" y="54" text-anchor="middle">simulados, revisão</text></g>
+            <g class="state"><rect x="650" y="97" width="160" height="56" rx="8"/><text x="730" y="122" text-anchor="middle">answer.py</text><text x="730" y="141" text-anchor="middle">prompt e citações</text></g>
+            <g class="state"><rect x="650" y="184" width="160" height="56" rx="8"/><text x="730" y="209" text-anchor="middle">busca híbrida</text><text x="730" y="228" text-anchor="middle">vetores + BM25</text></g>
+            <g class="state"><rect x="860" y="10" width="130" height="56" rx="8"/><text x="925" y="43" text-anchor="middle">desempenho.db</text></g>
+            <g class="state err"><rect x="860" y="97" width="130" height="56" rx="8"/><text x="925" y="122" text-anchor="middle">LLM</text><text x="925" y="141" text-anchor="middle">Gemini / Groq</text></g>
+            <g class="state"><rect x="860" y="184" width="130" height="56" rx="8"/><text x="925" y="209" text-anchor="middle">rag.db</text><text x="925" y="228" text-anchor="middle">+ data/index</text></g>
+            <path class="aink" d="M220 112H328" marker-end="url(#ma)"/><path class="aink" d="M330 140H222" marker-end="url(#ma)"/>
+            <text class="st" x="275" y="104" text-anchor="middle">pedido</text><text class="st" x="275" y="160" text-anchor="middle">JSON</text>
+            <path class="aink" d="M540 100L648 40" marker-end="url(#ma)"/><path class="aink" d="M540 125H648" marker-end="url(#ma)"/><path class="aink" d="M540 150L648 210" marker-end="url(#ma)"/>
+            <path class="aink" d="M810 38H858" marker-end="url(#ma)"/><path class="aink" d="M810 125H858" marker-end="url(#ma)"/><path class="aink" d="M810 212H858" marker-end="url(#ma)"/>
+            <path class="aink" d="M730 153V182" marker-end="url(#ma)"/>
+          </g>
+        </svg>
+      </div>
+      <figcaption>Só a rota <code>/api/perguntar</code> chama o LLM (vermelho). Simulados, respostas, desempenho e revisão são lógica pura em cima do SQLite.</figcaption>
+    </figure>
+    <div class="cols">
+      <div>
+        <h3>FastAPI</h3>
+        <p>Recebe os pedidos em <code>/api/...</code> e devolve JSON. O gabarito de uma questão só sai depois que você responde, então nem olhando o tráfego da rede dá para colar.</p>
+        <p>Ao subir com <code>rag servir</code>, já começa a carregar o modelo de embeddings em segundo plano. Antes disso, a primeira resposta demorava cerca de 70 segundos.</p>
+      </div>
+      <div>
+        <h3>React</h3>
+        <p>O código em TypeScript fica em <code>web/src</code> e o Vite o compila (<code>npm run build</code>) em <code>web/dist</code>, que o próprio <code>rag servir</code> entrega. Endereços como <code>/simulado/12</code> devolvem a mesma página e o React escolhe a tela.</p>
+        <p><code>api.ts</code> é o único arquivo que fala com o servidor. Na demo online, só ele muda para guardar o progresso no navegador.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="band" id="arquivos">
+  <div class="wrap">
+    <h2>Onde fica cada coisa</h2>
+    <table class="stack">
+      <thead><tr><th>O quê</th><th>Onde</th><th>Vai para o git?</th></tr></thead>
+      <tbody>
+        <tr><td>Seu material, 25 PDFs</td><td><code>Documents/</code></td><td>Sim</td></tr>
+        <tr><td>Provas reais e configuração</td><td><code>ProvasEGabaritos/</code> e <code>provas.yaml</code></td><td>Só o <code>provas.yaml</code></td></tr>
+        <tr><td>Trechos, questões e cache</td><td><code>data/rag.db</code></td><td>Não</td></tr>
+        <tr><td>Vetores do índice</td><td><code>data/index/</code></td><td>Não</td></tr>
+        <tr><td>Seu histórico de estudo</td><td><code>data/desempenho.db</code></td><td>Não</td></tr>
+        <tr><td>Chaves do LLM</td><td><code>.env</code></td><td>Nunca</td></tr>
+        <tr><td>Código Python</td><td><code>src/rag_concursos/</code></td><td>Sim</td></tr>
+        <tr><td>Interface</td><td><code>web/src/</code>, compilada em <code>web/dist/</code></td><td>Só o <code>web/src</code></td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<footer class="band"><div class="wrap">RAG Concursos: assistente de estudo para concursos de TI, Analista de Desenvolvimento de Sistemas. Python, SQLite, embeddings locais e LLM em tier gratuito, com interface em React.</div></footer>
+
+<script>
+{
+const C=i=>20+i*140, W=120, H=56;
+const YP=40, YU=250, YV=205, YB=295;
+const nodes=[
+  {id:'pdf',x:C(0),y:YP,t:['25 PDFs','Documents/']},
+  {id:'ext',x:C(1),y:YP,t:['Extrair e','limpar páginas']},
+  {id:'sec',x:C(2),y:YP,t:['7 seções','e trechos']},
+  {id:'meta',x:C(3),y:YP,t:['Etiquetas','DOC, seção, páginas']},
+  {id:'db',x:C(4),y:YP,t:['rag.db','SQLite']},
+  {id:'idx',x:C(5),y:YP,t:['Vetores E5','+ índice BM25']},
+  {id:'q',x:C(0),y:YU,t:['Sua','pergunta']},
+  {id:'cache',x:C(1),y:YU,t:['Cache de','respostas']},
+  {id:'vet',x:C(2),y:YV,t:['Busca por','significado']},
+  {id:'bm',x:C(2),y:YB,t:['Busca por','palavra (BM25)']},
+  {id:'rrf',x:C(3),y:YU,t:['Fusão RRF','top-5 trechos']},
+  {id:'llm',x:C(4),y:YU,t:['LLM','Gemini / Groq']},
+  {id:'cit',x:C(5),y:YU,t:['Conferir','citações']},
+  {id:'out',x:C(6),y:YU,t:['Resposta','+ fontes']}
+];
+const N=Object.fromEntries(nodes.map(n=>[n.id,n]));
+const R=(n)=>n.x+W, M=(n)=>n.y+H/2;
+const line=(a,b)=>`M${R(N[a])} ${M(N[a])}L${N[b].x} ${M(N[b])}`;
+const edges=[
+  {to:'ext',d:line('pdf','ext')},{to:'sec',d:line('ext','sec')},{to:'meta',d:line('sec','meta')},
+  {to:'db',d:line('meta','db')},{to:'idx',d:line('db','idx')},
+  {to:'vet',d:`M${C(5)+60} ${YP+H}V150H${C(2)+60}V${YV}`,dash:1,lab:['lê o índice',C(4)+40,143]},
+  {to:'cache',d:line('q','cache')},{to:'vet',d:line('cache','vet')},{to:'bm',d:line('cache','bm')},
+  {to:'rrf',d:line('vet','rrf')},{to:'rrf',d:line('bm','rrf')},
+  {to:'llm',d:line('rrf','llm')},{to:'cit',d:line('llm','cit')},{to:'out',d:line('cit','out')},
+  {to:'out',d:`M${C(1)+60} ${YU+H}V366H${C(6)+60}V${YU+H}`,dash:1,lab:['já perguntada: volta do cache',C(4)+20,382]}
+];
+const uso=[
+  {n:['q'],t:'Você pergunta',p:'Você digita na tela Perguntar e clica no botão. O React, pelo api.ts, envia POST /api/perguntar ao FastAPI, e o botão fica desabilitado enquanto isso.'},
+  {n:['cache'],t:'Primeiro, o cache',p:'A pergunta é normalizada (minúsculas, sem espaços extras). Se ela já foi feita com os mesmos filtros, a resposta guardada volta na hora, sem gastar cota do LLM.'},
+  {n:['vet'],t:'Busca por significado',p:'A pergunta vira um vetor pelo mesmo modelo E5 usado nos trechos. O índice devolve os trechos de sentido mais próximo, mesmo que usem outras palavras.'},
+  {n:['bm'],t:'Busca por palavra',p:'Em paralelo, o BM25 procura as palavras exatas da pergunta, como UNION ALL, dando mais peso às raras.'},
+  {n:['rrf'],t:'Fusão dos dois rankings',p:'Cada trecho soma 1/(60 + posição) em cada lista. Quem vai bem nas duas sobe. Os 5 melhores seguem adiante, já com DOC, seção e páginas.'},
+  {n:['llm'],t:'O LLM escreve com o que recebeu',p:'Os 5 trechos numerados [1] a [5] e a regra "responda só com isto e cite" vão ao Gemini. Se a cota acabou, a mesma mensagem vai para a Groq.'},
+  {n:['cit'],t:'Conferência das citações',p:'Cada [n] precisa existir; inventado é descartado. 【n†…】 vira [n]. Sem nenhuma citação, entra um aviso. Sem base, a resposta é exatamente "O material não cobre esta pergunta."'},
+  {n:['out'],t:'Resposta na tela',p:'A resposta é guardada no cache e volta como JSON. O React transforma cada [n] num número clicável que leva à fonte, por exemplo DOC 01, p. 5, Teoria essencial.'}
+];
+const prep=[
+  {n:['pdf'],t:'Os 25 PDFs',p:'Seu material em Documents/. Cada PDF tem uma impressão digital (hash); rodar rag ingest de novo só reprocessa os que mudaram.'},
+  {n:['ext'],t:'Extrair e limpar',p:'O texto sai página por página. Cabeçalhos e rodapés repetidos são removidos, e cada pedaço lembra de que página veio.'},
+  {n:['sec'],t:'7 seções, depois trechos',p:'O parser acha as 7 seções pelos títulos. O chunker divide cada uma em trechos de tamanho moderado, sem cortar uma pegadinha ao meio. As questões inéditas da seção 5 viram questões de origem material.'},
+  {n:['meta'],t:'Etiquetas',p:'Cada trecho recebe DOC, tema, prioridade A/B/M, seção e páginas. São essas etiquetas que viram a citação na resposta.'},
+  {n:['db'],t:'Banco SQLite',p:'Trechos, questões e o cache de respostas ficam em data/rag.db. São 499 trechos no total.'},
+  {n:['idx'],t:'Índice de busca',p:'Cada trecho vira um vetor pelo modelo multilingual-e5-small, na CPU, gravado em data/index/. O BM25 é montado a partir dos mesmos textos. É isso que a faixa de baixo consulta a cada pergunta.'}
+];
+const svg=document.getElementById('flow');
+const esc=s=>s.replace(/&/g,'&amp;').replace(/</g,'&lt;');
+svg.innerHTML=`<defs><marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="var(--muted)"/></marker></defs>
+<text class="lane" x="20" y="24">Preparação: uma vez (rag ingest)</text>
+<text class="lane" x="20" y="190">Uso: a cada pergunta</text>
+${edges.map((e,i)=>`<path id="e${i}" class="edge${e.dash?' dash':''}" d="${e.d}" marker-end="url(#ar)"/>${e.lab?`<text class="elab" x="${e.lab[1]}" y="${e.lab[2]}">${esc(e.lab[0])}</text>`:''}`).join('')}
+${nodes.map(n=>`<g class="node" id="n-${n.id}"><rect x="${n.x}" y="${n.y}" width="${W}" height="${H}" rx="8"/><text x="${n.x+W/2}" y="${n.y+24}" text-anchor="middle">${esc(n.t[0])}</text><text x="${n.x+W/2}" y="${n.y+42}" text-anchor="middle">${esc(n.t[1])}</text></g>`).join('')}`;
+let trilha=uso, i=0;
+const $=id=>document.getElementById(id);
+function show(){
+  const s=trilha[i];
+  const feitos=new Set(trilha.slice(0,i).flatMap(x=>x.n));
+  nodes.forEach(n=>{const g=$('n-'+n.id);g.classList.toggle('on',s.n.includes(n.id));g.classList.toggle('done',feitos.has(n.id))});
+  edges.forEach((e,k)=>$('e'+k).classList.toggle('on',s.n.includes(e.to)&&!(e.to==='out'&&e.dash)));
+  $('s-n').textContent=i+1; $('s-t').textContent=s.t; $('s-p').textContent=s.p;
+  $('s-c').textContent=`Passo ${i+1} de ${trilha.length}`;
+  $('b-prev').disabled=i===0; $('b-next').disabled=i===trilha.length-1;
+}
+function trocar(t){trilha=t;i=0;$('t-uso').setAttribute('aria-pressed',t===uso);$('t-prep').setAttribute('aria-pressed',t===prep);show()}
+$('t-uso').addEventListener('click',()=>trocar(uso));
+$('t-prep').addEventListener('click',()=>trocar(prep));
+$('b-prev').addEventListener('click',()=>{if(i>0){i--;show()}});
+$('b-next').addEventListener('click',()=>{if(i<trilha.length-1){i++;show()}});
+addEventListener('keydown',e=>{if(/INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName||''))return;const top=$('mapa').getBoundingClientRect();if(top.bottom<0||top.top>innerHeight)return;if(e.key==='ArrowRight'&&i<trilha.length-1){i++;show()}if(e.key==='ArrowLeft'&&i>0){i--;show()}});
+show();
+
+const T={T1:'DOC 01, p. 5, Teoria',T2:'DOC 01, p. 9, Pegadinhas',T3:'DOC 03, p. 2, Mapa',T4:'DOC 01, p. 12, Tabelas',T5:'DOC 07, p. 4, Teoria',T6:'DOC 01, p. 14, Resumo',T7:'DOC 05, p. 8, Checklist'};
+const A=['T1','T2','T3','T4','T5'], B=['T4','T1','T6','T2','T7'];
+$('r-a').innerHTML=A.map(k=>`<li>${esc(T[k])}</li>`).join('');
+$('r-b').innerHTML=B.map(k=>`<li>${esc(T[k])}</li>`).join('');
+const sc={};[A,B].forEach(l=>l.forEach((k,p)=>sc[k]=(sc[k]||0)+1/(60+p+1)));
+const ord=Object.entries(sc).sort((x,y)=>y[1]-x[1]); const mx=ord[0][1];
+$('bars').innerHTML=ord.map(([k,v],p)=>`<div class="row${p>=5?' out':''}"><span class="lab">${esc(T[k])}</span><span class="bar"><i style="width:${(v/mx*100).toFixed(1)}%"></i></span><span class="val">${v.toFixed(4)}</span></div>`).join('');
+}
+</script>
+</body>
+</html>

@@ -4,7 +4,7 @@ import { api, ApiError } from "../api";
 import Carregando from "../componentes/Carregando";
 import Erro from "../componentes/Erro";
 import Questao from "../componentes/Questao";
-import { pct } from "../formato";
+import { juntarLinhas, pct } from "../formato";
 import { aplicarResultado, indiceInicial, resumo } from "../simuladoEstado";
 import type { Simulado as TSimulado } from "../tipos";
 import { usarCarga } from "../usarCarga";
@@ -246,7 +246,7 @@ function ResultadoView({ sim, aoRever }: { sim: TSimulado; aoRever(i: number): v
                   </strong>{" "}
                   · {q.tema}
                 </p>
-                <p className="item-enunciado">{q.enunciado}</p>
+                <p className="item-enunciado">{juntarLinhas(q.enunciado)}</p>
                 {resp !== null && (
                   <p>
                     Sua resposta: {resp.alternativa} · Gabarito: {resp.gabarito ?? "retirado do banco"}
