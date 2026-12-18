@@ -1,0 +1,15 @@
+# Nunca vão para a imagem: segredos, dados pessoais e artefatos locais.
+.env
+ProvasEGabaritos/
+data/
+.git/
+.venv/
+**/__pycache__/
+*.pyc
+.pytest_cache/
+.superpowers/
+.playwright-mcp/
+web/node_modules/
+web/dist/
+tests/
+docs/

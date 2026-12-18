@@ -1,0 +1,24 @@
+# Uso: crie o .env (copie de .env.example e preencha a chave do Groq ou do Gemini) e rode
+#   docker compose up --build
+# Depois abra http://localhost:8000/
+services:
+  rag:
+    build: .
+    image: rag-concurso-ti
+    ports:
+      - "127.0.0.1:8000:8000"
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      # Caminhos da imagem: valem mesmo que o seu .env aponte para outras pastas.
+      DOCS_DIR: /app/Documents
+      DATA_DIR: /app/data
+      WEB_DIR: /app/web/dist
+      HISTORICO_DIR: /app/historico
+    volumes:
+      - historico:/app/historico
+    restart: unless-stopped
+
+volumes:
+  historico:

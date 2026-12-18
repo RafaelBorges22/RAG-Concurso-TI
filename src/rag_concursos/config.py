@@ -24,6 +24,8 @@ class Settings(BaseSettings):
     groq_model: str | None = None
     top_k: int = 5
     web_dir: Path = Path("web/dist")
+    # Pasta do histórico de estudo; vazia = DATA_DIR. No Docker fica num volume, separada do índice da imagem.
+    historico_dir: Path | None = None
 
     @field_validator("llm_providers", mode="before")
     @classmethod
@@ -44,7 +46,7 @@ class Settings(BaseSettings):
 
     @property
     def desempenho_db(self) -> Path:
-        return self.data_dir / "desempenho.db"
+        return (self.historico_dir or self.data_dir) / "desempenho.db"
 
     @property
     def index_dir(self) -> Path:

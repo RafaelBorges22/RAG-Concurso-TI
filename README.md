@@ -103,7 +103,47 @@ Questões anuladas ou incompletas nunca entram. As de gabarito ainda preliminar 
 Zero. O modelo de embeddings roda no seu computador, e o LLM usa o plano gratuito do Gemini ou da Groq. Se um
 provedor estourar a cota, o outro é usado automaticamente, e respostas repetidas saem de um cache.
 
-## Instalação
+## Jeito mais fácil: Docker
+
+Com o Docker você não precisa instalar Python, uv nem Node. A imagem já vem com a interface web compilada e o
+material indexado.
+
+1. Instale o [Docker Desktop](https://www.docker.com/products/docker-desktop/) e deixe-o aberto.
+2. Baixe o projeto e crie o arquivo de configuração:
+
+   ```bash
+   git clone https://github.com/RafaelBorges22/RAG-Concurso-TI.git
+   cd RAG-Concurso-TI
+   cp .env.example .env        # no Windows (cmd): copy .env.example .env
+   ```
+
+3. No `.env`, preencha a **sua** chave gratuita (veja [Chave do LLM](#chave-do-llm-gratuita)). Se usar só o Groq,
+   deixe `LLM_PROVIDERS=groq`.
+4. Suba o sistema:
+
+   ```bash
+   docker compose up --build   # a 1ª vez demora alguns minutos: monta a imagem e indexa os PDFs
+   ```
+
+5. Abra **http://localhost:8000/**.
+
+```mermaid
+flowchart LR
+    G["git clone"] --> E[".env com a<br/>sua chave"]
+    E --> D["docker compose up --build"]
+    D --> N["🌐 localhost:8000"]
+```
+
+Bom saber:
+
+- A chave **não** entra na imagem: o `docker compose` lê o `.env` só na hora de rodar.
+- Seu histórico (simulados, desempenho, revisão) fica no volume `historico` e sobrevive a parar ou reconstruir o
+  container. Para apagar tudo: `docker compose down -v`.
+- Para parar: `Ctrl+C`, ou `docker compose down` se estiver rodando em segundo plano (`docker compose up -d`).
+- Mudou os PDFs ou o código? Rode `docker compose up --build` de novo.
+- A imagem traz só o que está no repositório: as questões das provas reais (`ProvasEGabaritos/`) ficam de fora.
+
+## Instalação sem Docker
 
 Você precisa só do [uv](https://docs.astral.sh/uv/), que instala o Python 3.12 sozinho.
 
@@ -248,6 +288,7 @@ src/rag_concursos/
   api/                      API local (FastAPI), também entrega a interface web
   cli.py                    todos os comandos "rag ..."
 provas.yaml                 configuração das provas reais
+Dockerfile                  imagem pronta para rodar (docker-compose.yml sobe com o .env)
 web/                        interface web (React + Vite + TypeScript)
 docs/                       explicação didática, avaliação, planos de implementação
 ```
