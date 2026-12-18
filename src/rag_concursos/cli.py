@@ -75,7 +75,7 @@ def ingest() -> None:
     _utf8()
     s = Settings()
     conn = db.connect(s.db_path)
-    rep = ingest_documents(s.docs_dir, conn, make_embedder(s), s.index_dir)
+    rep = ingest_documents(s.docs_dir, conn, make_embedder(s), s.index_dir, contribuicoes_dir=s.contribuicoes_dir)
     for erro in rep.erros:
         typer.secho(f"Erro ao ler {erro}", fg=typer.colors.RED)
     trechos = len(db.load_chunks(conn))

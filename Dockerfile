@@ -31,8 +31,11 @@ COPY src/ src/
 RUN uv pip install --system --no-deps .
 
 # Indexa os PDFs na construção: baixa o modelo de embeddings para dentro da imagem e gera data/.
+# Contribuições de visitantes já aprovadas: o GitHub Actions copia do repositório privado; localmente fica vazia.
 COPY Documents/ Documents/
 COPY provas.yaml ./
+COPY contribuicoes-aprovadas/ contribuicoes-aprovadas/
+ENV CONTRIBUICOES_DIR=/app/contribuicoes-aprovadas
 RUN rag ingest
 
 COPY --from=web /web/dist web/dist

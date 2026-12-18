@@ -1,0 +1,22 @@
+# Copie este arquivo para .github/workflows/ do repositório PRIVADO de contribuições.
+# A cada merge na main (contribuição aprovada), dispara o build da imagem no repositório do site,
+# que baixa as contribuições, reindexa e reinicia o Space.
+# Segredo necessário neste repositório: DISPARO_TOKEN (token fino com "Actions: read and write"
+# só no repositório RafaelBorges22/RAG-Concurso-TI).
+name: Atualizar o site
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  disparar:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Disparar o build da imagem
+        env:
+          GH_TOKEN: ${{ secrets.DISPARO_TOKEN }}
+        run: gh workflow run imagem.yml -R RafaelBorges22/RAG-Concurso-TI --ref main

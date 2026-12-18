@@ -20,3 +20,6 @@ navegador e é usada apenas para responder às suas perguntas. O Simulado funcio
 corrigidas na hora e não ficam salvas.
 
 Código-fonte: https://github.com/RafaelBorges22/RAG-Concurso-TI
+
+Na aba **Contribuir** você pode sugerir material (resumos, anotações, artigos abertos). Tudo passa pela análise do
+responsável antes de entrar na base.

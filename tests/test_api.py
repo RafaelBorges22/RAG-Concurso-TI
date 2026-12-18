@@ -595,3 +595,135 @@ def test_ip_vem_do_proxy_confiavel_e_nao_do_que_o_cliente_forjou(settings, docs_
     assert perguntar("1.1.1.1, 200.0.0.9") == 200
     assert perguntar("2.2.2.2, 200.0.0.9") == 429
     assert perguntar("3.3.3.3, 200.0.0.10") == 200
+
+
+# --- Contribuições de visitantes ---
+
+def _cliente_contrib(settings, publicar=None, **extra) -> TestClient:
+    s = settings.model_copy(update={"contribuicoes_repo": "dono/contrib", "contribuicoes_token": "tok_SEGREDO",
+                                    **extra})
+    app = create_app(s, embedder_factory=lambda _s: FakeEmbedder(), llm_factory=lambda _s: FakeLLM([]),
+                     publicar_contribuicao=publicar or (lambda envio: 1))
+    return TestClient(app)
+
+
+ANOTACAO = {"titulo": "GitOps", "autor_ou_fonte": "Fulana", "declaracao_direitos": "true", "texto": "Texto bom."}
+
+
+def test_contribuicoes_desligadas_sem_configuracao(settings):
+    cliente = _cliente(settings)
+    assert cliente.get("/api/config").json()["aceita_contribuicoes"] is False
+    assert cliente.post("/api/contribuicoes", data=ANOTACAO).status_code == 404
+
+
+def test_envia_anotacao(settings):
+    recebidos = []
+    cliente = _cliente_contrib(settings, lambda e: recebidos.append(e) or 5)
+    assert cliente.get("/api/config").json()["aceita_contribuicoes"] is True
+    r = cliente.post("/api/contribuicoes", data=ANOTACAO | {"enviado_por": "Ana"},
+                     headers={"X-Forwarded-For": "9.9.9.9"})
+    assert r.status_code == 201 and r.json() == {"recebido": True}
+    e = recebidos[0]
+    assert (e.titulo, e.autor_ou_fonte, e.enviado_por, e.tipo) == ("GitOps", "Fulana", "Ana", "anotacao")
+    assert "9.9.9.9" not in repr(e)
+
+
+def test_envia_arquivo(settings):
+    recebidos = []
+    cliente = _cliente_contrib(settings, lambda e: recebidos.append(e) or 5)
+    dados = {k: v for k, v in ANOTACAO.items() if k != "texto"}
+    r = cliente.post("/api/contribuicoes", data=dados, files={"arquivo": ("notas.md", b"# Notas\n\nok", "text/markdown")})
+    assert r.status_code == 201, r.text
+    assert recebidos[0].nome_conteudo == "conteudo.md"
+
+
+def test_arquivo_grande_devolve_422(settings):
+    from rag_concursos.contribuicoes.envio import LIMITE_ARQUIVO
+
+    dados = {k: v for k, v in ANOTACAO.items() if k != "texto"}
+    r = _cliente_contrib(settings).post("/api/contribuicoes", data=dados,
+                                        files={"arquivo": ("a.txt", b"x" * (LIMITE_ARQUIVO + 1), "text/plain")})
+    assert r.status_code == 422 and "10 MB" in r.json()["detail"]
+
+
+def test_quarto_envio_na_hora_devolve_429(settings):
+    cliente = _cliente_contrib(settings)
+    codigos = [cliente.post("/api/contribuicoes", data=ANOTACAO).status_code for _ in range(4)]
+    assert codigos == [201, 201, 201, 429]
+
+
+def test_falha_do_github_devolve_502_sem_token(settings):
+    from rag_concursos.contribuicoes.github import FalhaGitHub
+
+    def falhar(_e):
+        raise FalhaGitHub("GitHub respondeu 401 em criar a branch tok_SEGREDO")
+
+    r = _cliente_contrib(settings, falhar).post("/api/contribuicoes", data=ANOTACAO)
+    assert r.status_code == 502 and "tok_SEGREDO" not in r.text
+    assert r.json()["detail"] == "Não foi possível registrar o envio agora. Tente de novo mais tarde."
+
+
+def test_corpo_grande_e_recusado_antes_de_ler(settings):
+    from rag_concursos.contribuicoes.envio import LIMITE_ARQUIVO
+
+    recebidos = []
+    cliente = _cliente_contrib(settings, lambda e: recebidos.append(e) or 1)
+    dados = {k: v for k, v in ANOTACAO.items() if k != "texto"}
+    r = cliente.post("/api/contribuicoes", data=dados,
+                     files={"arquivo": ("a.txt", b"x" * (LIMITE_ARQUIVO + 2 * 1024 * 1024), "text/plain")})
+    assert r.status_code == 413 and "10 MB" in r.json()["detail"] and not recebidos
+
+
+def test_corpo_grande_sem_content_length_tambem_e_recusado(settings):
+    def pedacos():
+        for _ in range(12):
+            yield b"x" * (1024 * 1024)
+
+    r = _cliente_contrib(settings).post("/api/contribuicoes", content=pedacos(),
+                                        headers={"Content-Type": "multipart/form-data; boundary=abc"})
+    assert r.status_code == 413
+
+
+def test_limite_e_desligado_vem_antes_de_ler_o_corpo(settings):
+    cliente = _cliente_contrib(settings)
+    for _ in range(3):
+        cliente.post("/api/contribuicoes", data=ANOTACAO)
+    grande = {"arquivo": ("a.txt", b"x" * (11 * 1024 * 1024), "text/plain")}
+    assert cliente.post("/api/contribuicoes", data=ANOTACAO, files=grande).status_code == 429
+    assert _cliente(settings).post("/api/contribuicoes", files=grande).status_code == 404
+
+
+def test_envios_simultaneos_tem_teto(settings, monkeypatch):
+    import threading
+
+    from rag_concursos.api import app as modulo
+
+    monkeypatch.setattr(modulo, "ENVIOS_SIMULTANEOS", 1)
+    liberar, comecou = threading.Event(), threading.Event()
+
+    def lento(_e):
+        comecou.set()
+        liberar.wait(5)
+        return 1
+
+    cliente = _cliente_contrib(settings, lento)
+    codigos = []
+    t = threading.Thread(target=lambda: codigos.append(cliente.post("/api/contribuicoes", data=ANOTACAO,
+                                                                    headers={"X-Forwarded-For": "1.1.1.1"}).status_code))
+    t.start()
+    assert comecou.wait(5)
+    r = cliente.post("/api/contribuicoes", data=ANOTACAO, headers={"X-Forwarded-For": "2.2.2.2"})
+    liberar.set()
+    t.join(5)
+    assert r.status_code == 503 and codigos == [201]
+
+
+def test_teto_global_de_envios_por_hora(settings, monkeypatch):
+    from rag_concursos.api import app as modulo
+
+    monkeypatch.setattr(modulo, "ENVIOS_POR_HORA_NO_TOTAL", 2)
+    s = settings.model_copy(update={"modo_publico": True, "proxies_confiaveis": 1})
+    cliente = _cliente_contrib(s)
+    codigos = [cliente.post("/api/contribuicoes", data=ANOTACAO, headers={"X-Forwarded-For": f"9.9.9.{i}"}).status_code
+               for i in range(3)]
+    assert codigos == [201, 201, 429]

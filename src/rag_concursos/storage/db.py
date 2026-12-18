@@ -4,7 +4,7 @@ import json
 import sqlite3
 from pathlib import Path
 
-from rag_concursos.material.models import Chunk, DocMeta, Question
+from rag_concursos.material.models import ID_CONTRIBUICAO_MIN, Chunk, DocMeta, Question
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS documentos (
@@ -183,6 +183,7 @@ def lote_put(conn: sqlite3.Connection, chave: str, valor: str) -> None:
 
 
 def load_temas(conn: sqlite3.Connection) -> dict[int, tuple[str, str]]:
-    """`doc_id → (tema, prioridade)` dos documentos ingeridos."""
+    """`doc_id → (tema, prioridade)` dos DOCs ingeridos (contribuições de visitantes não são temas)."""
     return {r["doc_id"]: (r["tema"], r["prioridade"])
-            for r in conn.execute("SELECT doc_id, tema, prioridade FROM documentos ORDER BY doc_id")}
+            for r in conn.execute("SELECT doc_id, tema, prioridade FROM documentos WHERE doc_id < ? ORDER BY doc_id",
+                                  (ID_CONTRIBUICAO_MIN,))}

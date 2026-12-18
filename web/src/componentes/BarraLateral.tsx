@@ -1,7 +1,7 @@
 import { Link, NavLink, useMatch, useNavigate } from "react-router";
 import { usarConversas } from "../conversas";
 import { usarModoPublico } from "../modoPublico";
-import { IconeApagar, IconeChave, IconeDesempenho, IconeLateral, IconeNova, IconeRevisao, IconeSimulado } from "./Icones";
+import { IconeApagar, IconeChave, IconeContribuir, IconeDesempenho, IconeLateral, IconeNova, IconeRevisao, IconeSimulado } from "./Icones";
 
 const ESTUDO = [
   { para: "/simulado", texto: "Simulado", Icone: IconeSimulado },
@@ -95,6 +95,14 @@ export default function BarraLateral({ aoRecolher, aoNavegar }: Props) {
         )}
       </nav>
 
+      <NavLink
+        to="/contribuir"
+        className={({ isActive }) => (isActive ? "lateral-item ativo" : "lateral-item")}
+        onClick={aoNavegar}
+      >
+        <IconeContribuir />
+        Contribuir
+      </NavLink>
       <NavLink
         to="/configuracoes"
         className={({ isActive }) => (isActive ? "lateral-item ativo" : "lateral-item")}

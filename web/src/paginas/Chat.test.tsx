@@ -164,7 +164,7 @@ describe("Chat no site público", () => {
   it("sem chave, mostra onde adicionar e não deixa enviar", async () => {
     localStorage.clear();
     vi.spyOn(api, "filtros").mockRejectedValue(new Error("sem filtros"));
-    vi.spyOn(api, "config").mockResolvedValue({ modo_publico: true, provedores: [] });
+    vi.spyOn(api, "config").mockResolvedValue({ modo_publico: true, aceita_contribuicoes: false, provedores: [] });
     const perguntar = vi.spyOn(api, "perguntar");
     render(
       <MemoryRouter>

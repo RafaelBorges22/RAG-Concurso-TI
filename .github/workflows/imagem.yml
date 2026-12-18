@@ -1,6 +1,8 @@
 # Publica a imagem Docker no GitHub Container Registry a cada push na main.
 # O Space do Hugging Face (deploy/huggingface) parte desta imagem.
 # As ações ficam fixadas por SHA de commit (uma tag alterada não muda o build); o Dependabot propõe as atualizações.
+# Com o segredo CONTRIBUICOES_TOKEN_LEITURA e a variável CONTRIBUICOES_REPO, as contribuições aprovadas (o que está
+# na main do repositório privado) entram na imagem. Com HF_TOKEN e a variável HF_SPACE, o Space é reiniciado no fim.
 name: Imagem Docker
 
 on:
@@ -15,8 +17,30 @@ permissions:
 jobs:
   publicar:
     runs-on: ubuntu-latest
+    env:
+      TOKEN_CONTRIB: ${{ secrets.CONTRIBUICOES_TOKEN_LEITURA }}
+      TOKEN_HF: ${{ secrets.HF_TOKEN }}
+      HF_SPACE: ${{ vars.HF_SPACE }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Baixar as contribuições aprovadas
+        if: env.TOKEN_CONTRIB != '' && vars.CONTRIBUICOES_REPO != ''
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          repository: ${{ vars.CONTRIBUICOES_REPO }}
+          token: ${{ env.TOKEN_CONTRIB }}
+          path: _contrib
+          persist-credentials: false
+
+      - name: Copiar as contribuições para o build
+        if: env.TOKEN_CONTRIB != '' && vars.CONTRIBUICOES_REPO != ''
+        run: |
+          if [ -d _contrib/contribuicoes ]; then
+            cp -r _contrib/contribuicoes/. contribuicoes-aprovadas/
+          fi
+          rm -rf _contrib
+          ls contribuicoes-aprovadas
 
       - name: Nome da imagem em minúsculas
         run: echo "IMAGEM=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_ENV"
@@ -38,3 +62,9 @@ jobs:
             ${{ env.IMAGEM }}:${{ github.sha }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+      - name: Reiniciar o Space com a imagem nova
+        if: env.TOKEN_HF != '' && env.HF_SPACE != ''
+        run: |
+          curl -fsS -X POST "https://huggingface.co/api/spaces/$HF_SPACE/restart?factory=true" \
+            -H "Authorization: Bearer $TOKEN_HF" -o /dev/null

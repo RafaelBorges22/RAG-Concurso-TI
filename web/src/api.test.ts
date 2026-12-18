@@ -108,3 +108,22 @@ describe("cabeçalhos", () => {
     expect(cabecalhos(1).get("X-LLM-Chave")).toBeNull();
   });
 });
+
+describe("contribuir", () => {
+  const fetchOriginal = globalThis.fetch;
+  afterEach(() => {
+    globalThis.fetch = fetchOriginal;
+  });
+
+  it("envia FormData sem Content-Type manual", async () => {
+    const fetchFalso = vi.fn().mockResolvedValue(resposta(201, { recebido: true }));
+    globalThis.fetch = fetchFalso as unknown as typeof fetch;
+    const dados = new FormData();
+    dados.set("titulo", "x");
+    await expect(api.contribuir(dados)).resolves.toEqual({ recebido: true });
+    const [caminho, init] = fetchFalso.mock.calls[0] as [string, RequestInit];
+    expect(caminho).toBe("/api/contribuicoes");
+    expect(init.body).toBe(dados);
+    expect(new Headers(init.headers).get("Content-Type")).toBeNull();
+  });
+});

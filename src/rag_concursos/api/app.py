@@ -8,14 +8,17 @@ from dataclasses import replace
 import random
 import sqlite3
 import threading
+from datetime import datetime, timezone
 import time
 import secrets
+
+import httpx
 from collections import deque
 from collections.abc import Callable, Iterator
 from contextlib import closing, contextmanager
 from pathlib import Path
 
-from fastapi import FastAPI, Header, HTTPException, Request
+from fastapi import FastAPI, File, Form, Header, HTTPException, Request, UploadFile
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
@@ -23,6 +26,8 @@ from fastapi.staticfiles import StaticFiles
 from rag_concursos.answer import answer_question
 from rag_concursos.api import schemas
 from rag_concursos.config import Settings
+from rag_concursos.contribuicoes.envio import LIMITE_ARQUIVO, Envio, EnvioInvalido, montar_envio
+from rag_concursos.contribuicoes.github import FalhaGitHub, abrir_pr
 from rag_concursos.estudo import apoio
 from rag_concursos.estudo.desempenho import _letra, acertou, calcular
 from rag_concursos.estudo.respostas import (
@@ -125,13 +130,69 @@ def _historico(settings: Settings) -> Path | str:
 _SEM_HISTORICO = "O site público não guarda histórico: desempenho e revisão ficam só no uso local."
 
 
+ENVIOS_SIMULTANEOS = 3  # PRs sendo abertos ao mesmo tempo; o resto recebe 503 em vez de prender o servidor
+ENVIOS_POR_HORA_NO_TOTAL = 30  # teto do site inteiro, além dos 3 por IP
+_FOLGA_MULTIPART = 1024 * 1024  # campos de texto e cabeçalhos do multipart, além do arquivo
+
+
+class _CorpoGrande(Exception):
+    pass
+
+
+class _PortaoDeEnvio:
+    """Roda antes de o FastAPI ler o corpo de POST /api/contribuicoes: desligado, limite por IP e tamanho.
+
+    Sem isso o multipart inteiro (de qualquer tamanho) seria gravado em disco antes da rota decidir alguma coisa.
+    """
+
+    def __init__(self, app, caminho: str, maximo: int, antes: Callable[[Request], JSONResponse | None]):
+        self.app, self.caminho, self.maximo, self.antes = app, caminho, maximo, antes
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http" or scope["path"] != self.caminho or scope["method"] != "POST":
+            await self.app(scope, receive, send)
+            return
+        grande = JSONResponse({"detail": "O envio passou de 10 MB."}, status_code=413)
+        recusa = self.antes(Request(scope))
+        tamanho = dict(scope["headers"]).get(b"content-length", b"")
+        if recusa is None and tamanho.isdigit() and int(tamanho) > self.maximo:
+            recusa = grande
+        if recusa is not None:
+            await recusa(scope, receive, send)
+            return
+
+        recebidos, estourou = 0, False
+
+        async def receber():
+            nonlocal recebidos, estourou
+            msg = await receive()
+            if msg["type"] == "http.request":
+                recebidos += len(msg.get("body", b""))
+                if recebidos > self.maximo:
+                    estourou = True
+                    raise _CorpoGrande
+            return msg
+
+        async def enviar(msg):
+            if not estourou:  # a resposta de erro do FastAPI dá lugar ao 413
+                await send(msg)
+
+        try:
+            await self.app(scope, receber, enviar)
+        except _CorpoGrande:
+            pass
+        if estourou:
+            await grande(scope, receive, send)
+
+
 class _Limite:
-    """Janela deslizante de 60 s por chave (IP). `por_minuto` 0 desliga."""
+    """Janela deslizante por chave (IP): no máximo `por_minuto` pedidos a cada `janela_s` segundos. 0 desliga."""
 
     _MAX_CHAVES = 10_000  # acima disso, varre as chaves sem pedidos recentes
 
-    def __init__(self, por_minuto: int):
+    def __init__(self, por_minuto: int, janela_s: float = 60):
         self.por_minuto = por_minuto
+        self.janela_s = janela_s
         self._lock = threading.Lock()
         self._vezes: dict[str, deque[float]] = {}
 
@@ -141,9 +202,9 @@ class _Limite:
         agora = time.monotonic()
         with self._lock:
             if len(self._vezes) > self._MAX_CHAVES:
-                self._vezes = {k: f for k, f in self._vezes.items() if f and agora - f[-1] < 60}
+                self._vezes = {k: f for k, f in self._vezes.items() if f and agora - f[-1] < self.janela_s}
             fila = self._vezes.setdefault(chave, deque())
-            while fila and agora - fila[0] >= 60:
+            while fila and agora - fila[0] >= self.janela_s:
                 fila.popleft()
             if len(fila) >= self.por_minuto:
                 return False
@@ -240,7 +301,8 @@ def _ou_none(valores: list | None) -> tuple | None:
 
 def create_app(settings: Settings, embedder_factory: Callable[[Settings], Embedder] | None = None,
                llm_factory: Callable[[Settings], LLMClient] | None = None, aquecer: bool = False,
-               llm_por_chave: Callable[[str, str, str], LLMClient] = cliente_por_chave) -> FastAPI:
+               llm_por_chave: Callable[[str, str, str], LLMClient] = cliente_por_chave,
+               publicar_contribuicao: Callable[[Envio], int] | None = None) -> FastAPI:
     """`aquecer=True` (usado por `rag servir`) começa a carregar o embedder numa thread já na criação."""
     recursos = _Recursos(settings, embedder_factory or _embedder_padrao, llm_factory or build_llm)
     if aquecer:
@@ -360,6 +422,54 @@ def create_app(settings: Settings, embedder_factory: Callable[[Settings], Embedd
                               "ultima_tentativa": row.ultima_tentativa} for q, row in fila]}
 
     limite = _Limite(settings.limite_perguntas_por_minuto)
+    limite_envios = _Limite(3, janela_s=3600)
+    limite_envios_total = _Limite(ENVIOS_POR_HORA_NO_TOTAL, janela_s=3600)
+    publicando = threading.BoundedSemaphore(ENVIOS_SIMULTANEOS)
+    aceita_contribuicoes = bool(settings.contribuicoes_repo and settings.contribuicoes_token)
+
+    def _portao(request: Request) -> JSONResponse | None:
+        if not aceita_contribuicoes:
+            return JSONResponse({"detail": "O envio de material não está disponível neste site."}, status_code=404)
+        if not limite_envios.permitir(_ip(request, settings)) or not limite_envios_total.permitir("site"):
+            return JSONResponse({"detail": "Limite de envios por hora atingido. Tente de novo mais tarde."},
+                                status_code=429)
+        return None
+
+    app.add_middleware(_PortaoDeEnvio, caminho="/api/contribuicoes", maximo=LIMITE_ARQUIVO + _FOLGA_MULTIPART,
+                       antes=_portao)
+
+    def _publicar_no_github(envio: Envio) -> int:
+        with httpx.Client(timeout=httpx.Timeout(10, connect=5)) as http:
+            return abrir_pr(envio, settings.contribuicoes_repo or "", settings.contribuicoes_token or "", http)
+
+    publicar = publicar_contribuicao or _publicar_no_github
+
+    @app.post("/api/contribuicoes", status_code=201, response_model=schemas.Recebido)
+    def contribuir(request: Request, titulo: str = Form(""), autor_ou_fonte: str = Form(""), link: str = Form(""),
+                   licenca: str = Form(""), observacao: str = Form(""), enviado_por: str = Form(""),
+                   declaracao_direitos: bool = Form(False), texto: str | None = Form(None),
+                   arquivo: UploadFile | None = File(None)) -> dict:
+        """Valida o envio e abre um PR no repositório privado; nada fica guardado no servidor."""
+        # desligado, limite por IP e tamanho do corpo já foram checados em _PortaoDeEnvio
+        dados = arquivo.file.read(LIMITE_ARQUIVO + 1) if arquivo is not None else None
+        try:
+            envio = montar_envio(titulo=titulo, autor_ou_fonte=autor_ou_fonte, link=link, licenca=licenca,
+                                 observacao=observacao, enviado_por=enviado_por,
+                                 declaracao_direitos=declaracao_direitos, texto=texto,
+                                 nome_arquivo=arquivo.filename if arquivo is not None else None, arquivo=dados,
+                                 agora=datetime.now(timezone.utc))
+        except EnvioInvalido as e:
+            raise HTTPException(422, str(e)) from None
+        if not publicando.acquire(blocking=False):
+            raise HTTPException(503, "Muitos envios agora. Tente de novo em alguns minutos.")
+        try:
+            publicar(envio)
+        except FalhaGitHub as e:
+            log.warning("Envio de contribuição falhou: %s", _sem_chave(str(e), settings.contribuicoes_token))
+            raise HTTPException(502, "Não foi possível registrar o envio agora. Tente de novo mais tarde.") from None
+        finally:
+            publicando.release()
+        return {"recebido": True}
     limite_escritas = _Limite(settings.limite_escritas_por_minuto)
 
     def _modelos_padrao() -> dict[str, str | None]:
@@ -368,7 +478,7 @@ def create_app(settings: Settings, embedder_factory: Callable[[Settings], Embedd
 
     @app.get("/api/config", response_model=schemas.Config)
     def config() -> dict:
-        return {"modo_publico": settings.modo_publico,
+        return {"modo_publico": settings.modo_publico, "aceita_contribuicoes": aceita_contribuicoes,
                 "provedores": [{"nome": n, "modelo_padrao": m} for n, m in _modelos_padrao().items()]}
 
     def _llm_da_requisicao(provedor: str | None, chave: str | None, modelo: str | None) -> LLMClient:

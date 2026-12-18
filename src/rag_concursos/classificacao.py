@@ -29,7 +29,8 @@ class ResumoClassificacao:
 
 
 def _temas(conn: sqlite3.Connection) -> dict[int, str]:
-    return {r["doc_id"]: r["tema"] for r in conn.execute("SELECT doc_id, tema FROM documentos ORDER BY doc_id")}
+    """Só os DOCs do material: contribuições de visitantes não são temas (e o título delas não vai ao prompt)."""
+    return {doc_id: tema for doc_id, (tema, _prioridade) in db.load_temas(conn).items()}
 
 
 def montar_prompt(temas: dict[int, str], enunciado: str, alternativas: dict[str, str]) -> str:

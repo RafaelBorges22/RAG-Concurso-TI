@@ -154,5 +154,6 @@ export interface RespostaPergunta {
 
 export interface Config {
   modo_publico: boolean;
+  aceita_contribuicoes: boolean;
   provedores: { nome: "groq" | "gemini"; modelo_padrao: string | null }[];
 }

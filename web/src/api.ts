@@ -46,7 +46,9 @@ export async function chamar<T>(
 ): Promise<T> {
   const headers: Record<string, string> = { Accept: "application/json", ...extras };
   const init: RequestInit = { method: metodo, headers };
-  if (corpo !== undefined) {
+  if (corpo instanceof FormData) {
+    init.body = corpo; // o navegador põe o Content-Type multipart com o boundary
+  } else if (corpo !== undefined) {
     headers["Content-Type"] = "application/json";
     init.body = JSON.stringify(corpo);
   }
@@ -104,6 +106,7 @@ async function verSimulado(id: number | string): Promise<Simulado> {
 }
 
 export const api = {
+  contribuir: (dados: FormData) => chamar<{ recebido: boolean }>("POST", "/api/contribuicoes", dados),
   config: () => chamar<Config>("GET", "/api/config"),
   filtros: () => chamar<Filtros>("GET", "/api/filtros"),
   criarSimulado: async (c: NovoSimulado) => guardarSimulado(await chamar<Simulado>("POST", "/api/simulados", c)),

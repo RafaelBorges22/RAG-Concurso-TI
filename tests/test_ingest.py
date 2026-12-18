@@ -53,3 +53,44 @@ def test_troca_de_modelo_reprocessa_tudo(tmp_path, docs_dir, fake_embedder):
     fake_embedder.nome = "outro"
     assert ingest_documents(d, conn, fake_embedder, tmp_path / "idx").processados == [1]
     assert VectorIndex.load(tmp_path / "idx")[1] == "outro"
+
+
+def test_ingest_inclui_contribuicoes_e_remove_as_revertidas(tmp_path, docs_dir, fake_embedder):
+    from test_contribuicoes_leitor import ID, contribuicao
+
+    d = setup(tmp_path, docs_dir, [DOC01])
+    contrib = tmp_path / "contrib"
+    pasta = contribuicao(contrib)
+    conn = db.connect(":memory:")
+    rep = ingest_documents(d, conn, fake_embedder, tmp_path / "idx", contribuicoes_dir=contrib)
+    assert rep.processados == [1, ID] and not rep.erros
+    trechos = [c for c in db.load_chunks(conn).values() if c.doc_id == ID]
+    assert trechos and trechos[0].secao == "GitOps na prática (Fulana)"
+    assert ingest_documents(d, conn, fake_embedder, tmp_path / "idx", contribuicoes_dir=contrib).ignorados == [1, ID]
+
+    shutil.rmtree(pasta)  # PR revertido no repositório de contribuições
+    rep = ingest_documents(d, conn, fake_embedder, tmp_path / "idx", contribuicoes_dir=contrib)
+    assert rep.removidos == [ID]
+    assert {c.doc_id for c in db.load_chunks(conn).values()} == {1}
+
+
+def test_contribuicao_invalida_vira_erro_sem_derrubar_o_resto(tmp_path, docs_dir, fake_embedder):
+    from test_contribuicoes_leitor import contribuicao
+
+    d = setup(tmp_path, docs_dir, [DOC01])
+    contrib = tmp_path / "contrib"
+    contribuicao(contrib, titulo="")
+    conn = db.connect(":memory:")
+    rep = ingest_documents(d, conn, fake_embedder, tmp_path / "idx", contribuicoes_dir=contrib)
+    assert rep.processados == [1] and len(rep.erros) == 1 and "titulo" in rep.erros[0]
+
+
+def test_load_temas_ignora_contribuicoes(tmp_path, docs_dir, fake_embedder):
+    from test_contribuicoes_leitor import contribuicao
+
+    d = setup(tmp_path, docs_dir, [DOC01])
+    contrib = tmp_path / "contrib"
+    contribuicao(contrib)
+    conn = db.connect(":memory:")
+    ingest_documents(d, conn, fake_embedder, tmp_path / "idx", contribuicoes_dir=contrib)
+    assert list(db.load_temas(conn)) == [1]

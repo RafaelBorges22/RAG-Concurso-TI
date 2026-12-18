@@ -8,6 +8,7 @@ from pathlib import Path
 import numpy as np
 from pypdf.errors import PyPdfError
 
+from rag_concursos.contribuicoes.leitor import hash_contribuicao, ler_contribuicao
 from rag_concursos.index.embedder import Embedder
 from rag_concursos.index.vector_store import VectorIndex
 from rag_concursos.material.chunker import chunk_document
@@ -40,20 +41,32 @@ def _indice_inicial(conn: sqlite3.Connection, embedder: Embedder, index_dir: Pat
     return index, db.get_doc_hashes(conn)
 
 
-def ingest_documents(docs_dir: Path, conn: sqlite3.Connection, embedder: Embedder, index_dir: Path) -> IngestReport:
+def _fontes(docs_dir: Path, contribuicoes_dir: Path | None):
+    """(nome para o relatório, id conhecido pelo nome ou None, função que devolve (hash, meta, seções))."""
+    for pdf in sorted(Path(docs_dir).glob("DOC *.pdf")):
+        m = _DOC_NO_NOME.match(pdf.name)
+        yield pdf.name, int(m.group(1)) if m else None, lambda pdf=pdf: (file_hash(pdf), *parse_document(pdf))
+    if contribuicoes_dir is None or not Path(contribuicoes_dir).is_dir():
+        return
+    for pasta in sorted(p for p in Path(contribuicoes_dir).iterdir() if p.is_dir() and p.name.isdigit()):
+        yield (f"contribuição {pasta.name}", int(pasta.name),
+               lambda pasta=pasta: (hash_contribuicao(pasta), *ler_contribuicao(pasta)))
+
+
+def ingest_documents(docs_dir: Path, conn: sqlite3.Connection, embedder: Embedder, index_dir: Path,
+                     contribuicoes_dir: Path | None = None) -> IngestReport:
+    """DOCs do material e contribuições aprovadas, na mesma passagem (o que não aparecer é removido)."""
     report = IngestReport()
     index, known = _indice_inicial(conn, embedder, index_dir)
 
     vistos: set[int] = set()
-    for pdf in sorted(Path(docs_dir).glob("DOC *.pdf")):
-        m = _DOC_NO_NOME.match(pdf.name)
-        if m:  # mesmo com erro de leitura, o DOC não é tratado como removido
-            vistos.add(int(m.group(1)))
+    for nome, id_pelo_nome, ler in _fontes(docs_dir, contribuicoes_dir):
+        if id_pelo_nome is not None:  # mesmo com erro de leitura, não é tratado como removido
+            vistos.add(id_pelo_nome)
         try:
-            h = file_hash(pdf)
-            meta, sections = parse_document(pdf)
+            h, meta, sections = ler()
         except (ValueError, PyPdfError, OSError) as e:
-            report.erros.append(f"{pdf.name}: {e}")
+            report.erros.append(f"{nome}: {e}")
             continue
         vistos.add(meta.doc_id)
         if known.get(meta.doc_id) == h:
@@ -66,7 +79,7 @@ def ingest_documents(docs_dir: Path, conn: sqlite3.Connection, embedder: Embedde
         index = index.without(set(antigos) | {c.id for c in chunks})
         if chunks:
             index = index.add([c.id for c in chunks], novos)
-        index.save(index_dir, embedder.nome)  # mantém disco e banco em sincronia a cada DOC
+        index.save(index_dir, embedder.nome)  # mantém disco e banco em sincronia a cada documento
         report.processados.append(meta.doc_id)
 
     for doc_id in sorted(set(db.get_doc_hashes(conn)) - vistos):

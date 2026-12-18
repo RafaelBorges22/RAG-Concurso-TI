@@ -63,7 +63,15 @@ class Question:
     trechos_fonte: list[str]
 
 
+ID_CONTRIBUICAO_MIN = 1000  # doc_id das contribuições de visitantes; os DOCs do material vão de 1 a 99
+
+
 def format_fonte(doc_id: int, secao: str, pagina_inicial: int, pagina_final: int) -> str:
-    """Ex.: 'DOC 08, p. 12, Teoria essencial' ou 'DOC 08, p. 12–13, Teoria essencial'."""
+    """Ex.: 'DOC 08, p. 12, Teoria essencial' ou 'DOC 08, p. 12–13, Teoria essencial'.
+
+    Contribuição: '<título> (<autor>), p. 4'; TXT/MD não têm página (0) e saem só com '<título> (<autor>)'.
+    """
     paginas = str(pagina_inicial) if pagina_inicial == pagina_final else f"{pagina_inicial}–{pagina_final}"
+    if doc_id >= ID_CONTRIBUICAO_MIN:
+        return secao if pagina_inicial == 0 else f"{secao}, p. {paginas}"
     return f"DOC {doc_id:02d}, p. {paginas}, {secao}"

@@ -9,3 +9,6 @@ __pycache__/
 .superpowers/
 web/node_modules/
 web/dist/
+# Contribuições aprovadas: vêm do repositório privado na hora do build, nunca deste repositório
+contribuicoes-aprovadas/*
+!contribuicoes-aprovadas/.gitkeep

@@ -20,6 +20,7 @@ e guarda as questões que você errou para **revisão**.
 | **Simulado** | Responder questões de provas reais e do material, uma por vez, com o gabarito comentado. |
 | **Desempenho** | Ver seu acerto por tema e por banca, e qual tema estudar primeiro. |
 | **Revisão** | Refazer as questões que você errou até acertar duas vezes seguidas. |
+| **Contribuir** | Enviar resumos, anotações ou artigos abertos; entram na base só depois da sua aprovação. |
 
 Tudo isso funciona pelo navegador (interface web) ou pelo terminal.
 
@@ -249,6 +250,8 @@ aparecem depois que ela é respondida.
 | `GET /api/desempenho` | Acerto por tema e banca |
 | `GET /api/revisao` | Questões em revisão |
 | `POST /api/perguntar` | Pergunta ao material (única rota que usa o LLM) |
+| `GET /api/config` | Modo público, provedores e se o envio de material está ligado |
+| `POST /api/contribuicoes` | Envia material para análise (vira um Pull Request no repositório privado) |
 
 Erros sempre vêm no formato `{"detail": "texto"}`.
 
@@ -309,6 +312,56 @@ Limites do plano gratuito do Spaces:
 - O disco é temporário, mas o modo público não grava nada nele: as conversas do chat ficam no navegador de cada
   visitante.
 
+## Contribuições de visitantes
+
+Na aba **Contribuir**, qualquer visitante pode enviar um PDF, TXT, Markdown ou uma anotação escrita na hora. Nada
+entra direto na base: cada envio vira um **Pull Request** num repositório privado seu, e você decide no GitHub.
+
+```mermaid
+flowchart LR
+    V["Visitante<br/>aba Contribuir"] -->|envio| S["Site"]
+    S -->|abre um PR| P["Repositório privado<br/>de contribuições"]
+    P -->|você faz merge| A["GitHub Actions<br/>reconstrói a imagem"]
+    P -.->|você fecha| X["Recusado:<br/>não entra"]
+    A -->|reindexa e reinicia| S
+```
+
+- **Merge** = aprovado: na próxima atualização o material aparece nas respostas com o crédito (título e autor ou
+  fonte). **Close** = recusado.
+- O servidor não guarda nada do envio, nem IP: o arquivo vai direto para o PR.
+- O que você aprova passa a ser público: vai na imagem Docker e nas respostas do chat.
+- Até 3 envios por hora por IP, arquivos de até 10 MB, anotações de até 20 000 caracteres.
+- Sem a configuração abaixo, a aba Contribuir mostra só o guia, sem o formulário.
+
+### Preparação (uma vez)
+
+1. **Crie um repositório privado** no GitHub (por exemplo `contribuicoes-rag`). Copie para ele o
+   `deploy/contribuicoes/README.md` e, em `.github/workflows/`, o `deploy/contribuicoes/disparar-build.yml`.
+2. **Crie três tokens finos** em *GitHub → Settings → Developer settings → Fine-grained tokens*, cada um com acesso
+   a um único repositório e só às permissões abaixo:
+
+   | Token | Repositório | Permissões | Onde guardar |
+   |---|---|---|---|
+   | Envio (o site abre o PR) | o privado | *Contents* e *Pull requests*: leitura e escrita | Space: segredo `CONTRIBUICOES_TOKEN` |
+   | Leitura (o build baixa o aprovado) | o privado | *Contents*: só leitura | Este repositório: segredo `CONTRIBUICOES_TOKEN_LEITURA` |
+   | Disparo (o merge avisa o build) | este (`RAG-Concurso-TI`) | *Actions*: leitura e escrita | Repositório privado: segredo `DISPARO_TOKEN` |
+
+3. **No Space do Hugging Face** (*Settings → Variables and secrets*): variável `CONTRIBUICOES_REPO` com
+   `seu-usuario/contribuicoes-rag` e o segredo `CONTRIBUICOES_TOKEN`.
+4. **Neste repositório** (*Settings → Secrets and variables → Actions*): variável `CONTRIBUICOES_REPO` (o mesmo
+   valor), segredo `CONTRIBUICOES_TOKEN_LEITURA` e, para o Space reiniciar sozinho, o segredo `HF_TOKEN` (token do
+   Hugging Face com permissão de escrita no Space) e a variável `HF_SPACE` (`seu-usuario/nome-do-space`).
+
+### Revisar e aprovar
+
+1. Abra o PR no repositório privado. A descrição traz título, autor, link, licença e o começo do texto.
+2. Confira a lista do PR: é útil, pode ser publicado, não tem dados pessoais. Se quiser, edite o `meta.yaml` ou o
+   conteúdo no próprio PR.
+3. **Merge** para aprovar ou **Close** para recusar. Para tirar algo que já entrou, apague a pasta dela na `main`.
+
+Para testar localmente, aponte `CONTRIBUICOES_DIR` para uma pasta com contribuições (`<id>/meta.yaml` +
+`conteudo.md`) e rode `rag ingest`.
+
 ## Para quem vai mexer no código
 
 ### Testes
@@ -343,10 +396,13 @@ src/rag_concursos/
   estudo/                   simulados, revisão e desempenho
   storage/                  bancos SQLite (material e histórico de estudo)
   api/                      API local (FastAPI), também entrega a interface web
+  contribuicoes/            envio de material (vira PR) e leitura do que foi aprovado
   cli.py                    todos os comandos "rag ..."
 provas.yaml                 configuração das provas reais
 Dockerfile                  imagem pronta para rodar (docker-compose.yml sobe com o .env)
 deploy/huggingface/         arquivos do Space do Hugging Face (modo público)
+deploy/contribuicoes/       arquivos para o repositório privado de contribuições
+contribuicoes-aprovadas/    vazia no git; o build copia para cá o que foi aprovado
 .github/workflows/          publicação da imagem no GitHub Container Registry
 web/                        interface web (React + Vite + TypeScript)
 docs/                       explicação didática, avaliação, planos de implementação

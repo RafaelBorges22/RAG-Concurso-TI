@@ -167,4 +167,9 @@ class Provedor(BaseModel):
 
 class Config(BaseModel):
     modo_publico: bool
+    aceita_contribuicoes: bool
     provedores: list[Provedor]
+
+
+class Recebido(BaseModel):
+    recebido: bool

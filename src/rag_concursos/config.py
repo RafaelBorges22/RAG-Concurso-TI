@@ -26,6 +26,11 @@ class Settings(BaseSettings):
     web_dir: Path = Path("web/dist")
     # Pasta do histórico de estudo; vazia = DATA_DIR. No Docker fica num volume, separada do índice da imagem.
     historico_dir: Path | None = None
+    # Contribuições aprovadas (clone do repositório de contribuições); vazia = sem contribuições.
+    contribuicoes_dir: Path | None = None
+    # Envio de contribuições pelo site: repositório privado (dono/nome) e token só dele. Sem os dois, desligado.
+    contribuicoes_repo: str | None = None
+    contribuicoes_token: str | None = None
     # Site aberto: cada visitante usa a própria chave (enviada pelo navegador); nenhum histórico é guardado.
     modo_publico: bool = False
     limite_perguntas_por_minuto: int = 0  # por IP; 0 = sem limite

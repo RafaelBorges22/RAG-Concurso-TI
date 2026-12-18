@@ -50,7 +50,7 @@ describe("App", () => {
 
 describe("site público", () => {
   it("a lateral esconde Desempenho e Revisão, que dependem de histórico", async () => {
-    vi.spyOn(api, "config").mockResolvedValue({ modo_publico: true, provedores: [] });
+    vi.spyOn(api, "config").mockResolvedValue({ modo_publico: true, aceita_contribuicoes: false, provedores: [] });
     render(
       <MemoryRouter>
         <App />

@@ -9,6 +9,7 @@ import Configuracoes from "./Configuracoes";
 function montar(modo_publico = true) {
   vi.spyOn(api, "config").mockResolvedValue({
     modo_publico,
+    aceita_contribuicoes: false,
     provedores: [
       { nome: "groq", modelo_padrao: "openai/gpt-oss-120b" },
       { nome: "gemini", modelo_padrao: null },
