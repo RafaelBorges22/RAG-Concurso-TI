@@ -1,28 +1,38 @@
-/* Estilo global: "folha de respostas". Papel frio, grafite e caneta azul; as alternativas são as
-   bolinhas do cartão-resposta. Só fontes do sistema (nada externo: a página funciona offline). */
-
+/* Tema escuro, nas cores da página "Como o RAG Concursos funciona": fundo azul-noite, superfícies
+   em ardósia, texto claro e azul lavanda como acento; verde e vermelho só para certo e errado.
+   Layout de chat: barra lateral à esquerda e caixa de texto fixa embaixo. Só fontes do sistema. */
 :root {
-  --texto: #23272e; /* grafite */
-  --texto-suave: #5a6270;
-  --fundo: #eef1f0; /* papel de prova, frio */
-  --superficie: #ffffff;
-  --borda: #cfd6d4;
-  --primaria: #2341a8; /* caneta esferográfica azul */
-  --primaria-escura: #182f7d;
-  --primaria-clara: #e6ebfa;
-  --erro: #b3261e; /* caneta vermelha da correção */
-  --erro-fundo: #fbeceb;
-  --aviso: #7a4b00;
-  --aviso-fundo: #fff4dc;
-  --ok: #1b7348;
-  --ok-fundo: #e4f3ea;
-  --raio: 6px;
+  color-scheme: dark;
+  --texto: #e4e8ee;
+  --texto-suave: #9aa3b2;
+  --fundo: #10141b; /* área da conversa */
+  --lateral: #131a2c; /* azul-noite da faixa da página */
+  --superficie: #181d26;
+  --superficie-alta: #232a37; /* balão do usuário, código */
+  --borda: #2d3442;
+  --borda-forte: #3d4658;
+  --primaria: #8fa3ff; /* acento: enviar, item ativo, bolinha escolhida */
+  --primaria-escura: #b3c0ff; /* hover: no escuro, o acento clareia */
+  --primaria-clara: #232c4a;
+  --sobre-primaria: #0b0f1a; /* texto em cima do acento, do verde e do vermelho */
+  --erro: #ff8a80;
+  --erro-fundo: #3a1f22;
+  --aviso: #f2c46b;
+  --aviso-fundo: #33290f;
+  --ok: #5fd39a;
+  --ok-fundo: #14302a;
+  --hover: rgba(228, 232, 238, 0.06);
+  --ativo: rgba(228, 232, 238, 0.1);
+  --raio: 10px;
   --toque: 44px;
-  --fonte-titulo: Bahnschrift, "DIN Alternate", "Arial Narrow", system-ui, sans-serif;
+  --largura-lateral: 272px;
+  --fonte-ui: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --fonte-leitura: var(--fonte-ui);
+  --fonte-titulo: Bahnschrift, "Barlow Semi Condensed", "DIN Alternate", "Arial Narrow", system-ui, sans-serif;
 
   color: var(--texto);
   background: var(--fundo);
-  font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  font-family: var(--fonte-ui);
   font-size: 16px;
   line-height: 1.55;
   -webkit-text-size-adjust: 100%;
@@ -34,6 +44,12 @@
   box-sizing: border-box;
 }
 
+html,
+body,
+#root {
+  height: 100%;
+}
+
 body {
   margin: 0;
   min-width: 320px;
@@ -43,7 +59,7 @@ h1,
 h2,
 h3 {
   font-family: var(--fonte-titulo);
-  font-weight: 600;
+  font-weight: 500;
   letter-spacing: -0.01em;
 }
 
@@ -63,81 +79,581 @@ a {
 }
 
 :focus-visible {
-  outline: 3px solid var(--primaria);
+  outline: 2px solid var(--primaria);
   outline-offset: 2px;
 }
 
-/* --- Layout --- */
-
-.topo {
-  background: var(--superficie);
-  border-top: 4px solid var(--primaria);
-  border-bottom: 1px solid var(--borda);
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
 }
 
-.topo,
-.conteudo {
-  padding-inline: 1rem;
+/* --- Esqueleto: lateral + área principal --- */
+
+.app {
+  display: grid;
+  grid-template-columns: var(--largura-lateral) minmax(0, 1fr);
+  height: 100%;
 }
 
-.topo > *,
-.conteudo {
+.app.lateral-fechada {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.principal {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  height: 100%;
+}
+
+.area {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.pagina {
   max-width: 48rem;
   margin-inline: auto;
+  padding: 2rem 1.25rem 3rem;
+}
+
+.barra-topo {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.5rem 0.75rem;
+}
+
+.barra-topo .marca-pequena {
+  flex: 1;
+  font-size: 1.05rem;
+}
+
+.veu {
+  display: none;
+}
+
+/* --- Barra lateral --- */
+
+.lateral {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  min-height: 0;
+  height: 100%;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 0.75rem 0.6rem 1rem;
+  background: var(--lateral);
+  border-right: 1px solid var(--borda);
+}
+
+.lateral-topo {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 0.25rem 0.5rem 0.5rem;
 }
 
 .marca {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  margin-block: 0;
-  padding-top: 0.75rem;
   font-family: var(--fonte-titulo);
-  font-size: 1.15rem;
-  font-weight: 600;
+  font-size: 1.2rem;
+  font-weight: 500;
+  color: var(--texto);
+  text-decoration: none;
+}
+
+.botao-icone {
+  display: inline-grid;
+  place-items: center;
+  width: var(--toque);
+  height: var(--toque);
+  min-height: var(--toque);
+  padding: 0;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--texto-suave);
+  cursor: pointer;
+}
+
+.botao-icone:not(:disabled):hover {
+  background: var(--hover);
   color: var(--texto);
 }
 
-/* Uma bolinha do cartão-resposta já marcada: o mesmo gesto das alternativas. */
-.marca::before {
-  content: "";
-  width: 1rem;
-  height: 1rem;
+.icone {
+  flex: none;
+}
+
+.nova-conversa,
+.lateral-item {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  min-height: var(--toque);
+  padding: 0 0.65rem;
+  border-radius: 8px;
+  color: var(--texto);
+  text-decoration: none;
+}
+
+.nova-conversa {
+  font-weight: 600;
+  margin-bottom: 0.5rem;
+}
+
+.nova-conversa .icone {
+  padding: 2px;
   border-radius: 50%;
   background: var(--primaria);
-  box-shadow: 0 0 0 3px var(--primaria-clara);
+  color: var(--sobre-primaria);
 }
 
-.nav {
+.nova-conversa:hover,
+.lateral-item:hover {
+  background: var(--hover);
+}
+
+.lateral-item .icone {
+  color: var(--texto-suave);
+}
+
+.lateral-item.ativo {
+  background: var(--ativo);
+  font-weight: 600;
+}
+
+.lateral-secao {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 2px;
+}
+
+.lateral-titulo {
+  margin: 1.25rem 0 0.35rem 0.65rem;
+  font-family: var(--fonte-ui);
+  font-size: 0.8rem;
+  font-weight: 600;
+  letter-spacing: 0;
+  color: var(--texto-suave);
+}
+
+.lateral-recentes {
+  flex: 1;
+  align-content: start;
+}
+
+.lateral-recentes ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 2px;
+}
+
+.conversa-item {
   display: flex;
-  flex-wrap: wrap;
-  gap: 0.25rem;
-  padding-block: 0.25rem 0.5rem;
+  align-items: center;
+  border-radius: 8px;
 }
 
-.nav a {
-  display: inline-flex;
-  align-items: center;
-  min-height: var(--toque);
-  padding-inline: 0.85rem;
-  border-radius: var(--raio);
+.conversa-item a {
+  flex: 1;
+  min-width: 0;
+  padding: 0.55rem 0.65rem;
+  color: var(--texto);
   text-decoration: none;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 0.93rem;
+}
+
+.conversa-item:hover,
+.conversa-item.ativo {
+  background: var(--ativo);
+}
+
+.conversa-apagar {
+  width: 36px;
+  height: 36px;
+  min-height: 36px;
+  opacity: 0;
+}
+
+.conversa-item:hover .conversa-apagar,
+.conversa-item.ativo .conversa-apagar,
+.conversa-apagar:focus-visible {
+  opacity: 1;
+}
+
+@media (hover: none) {
+  .conversa-apagar {
+    opacity: 1;
+  }
+}
+
+.conversa-pendente {
+  width: 0.5rem;
+  height: 0.5rem;
+  margin-right: 0.25rem;
+  border-radius: 50%;
+  background: var(--primaria);
+  animation: pulsar 1.2s ease-in-out infinite;
+}
+
+.lateral-vazio,
+.lateral-rodape {
+  margin: 0.25rem 0.65rem;
+  font-size: 0.85rem;
+  color: var(--texto-suave);
+}
+
+/* Celular: a lateral vira uma gaveta por cima da conversa. */
+@media (max-width: 800px) {
+  .app,
+  .app.lateral-fechada {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .lateral {
+    position: fixed;
+    inset: 0 auto 0 0;
+    z-index: 20;
+    width: min(85vw, var(--largura-lateral));
+    box-shadow: 0 0 40px rgba(0, 0, 0, 0.5);
+  }
+
+  .veu {
+    display: block;
+    position: fixed;
+    inset: 0;
+    z-index: 10;
+    background: rgba(0, 0, 0, 0.55);
+  }
+
+  .lateral-aberta .principal {
+    grid-column: 1;
+  }
+}
+
+/* --- Chat --- */
+
+.chat {
+  display: flex;
+  flex-direction: column;
+  min-height: 100%;
+}
+
+.fio {
+  flex: 1;
+  width: 100%;
+  max-width: 46rem;
+  margin-inline: auto;
+  padding: 1.5rem 1.25rem 1rem;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  gap: 1.5rem;
+}
+
+.msg-usuario {
+  justify-self: end;
+  max-width: min(85%, 36rem);
+  padding: 0.65rem 1rem;
+  border-radius: 18px;
+  background: var(--superficie-alta);
+}
+
+.msg-usuario p {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.msg-assistente {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 0.85rem;
+  align-items: start;
+}
+
+.avatar {
+  width: 1.75rem;
+  height: 1.75rem;
+  margin-top: 0.15rem;
+  border-radius: 50%;
+  background: var(--primaria);
+  box-shadow: inset 0 0 0 5px var(--primaria-clara);
+}
+
+.msg-corpo {
+  min-width: 0;
+}
+
+.resposta-texto {
+  font-family: var(--fonte-leitura);
+  font-size: 1.07rem;
+  line-height: 1.7;
+  overflow-wrap: anywhere;
+}
+
+.resposta-texto p {
+  margin: 0 0 0.85rem;
+  white-space: pre-wrap;
+}
+
+.resposta-texto > :last-child {
+  margin-bottom: 0;
+}
+
+.resposta-texto ul,
+.resposta-texto ol {
+  margin: 0 0 0.85rem;
+  padding-left: 1.4rem;
+}
+
+.resposta-texto li {
+  margin-bottom: 0.3rem;
+}
+
+.resposta-texto .resposta-titulo {
+  font-weight: 600;
+  margin-top: 1.1rem;
+}
+
+.resposta-texto strong {
+  font-weight: 600;
+}
+
+.resposta-texto code {
+  padding: 0.05rem 0.35rem;
+  border-radius: 5px;
+  background: var(--superficie-alta);
+  font-family: Consolas, "SF Mono", monospace;
+  font-size: 0.88em;
+}
+
+.resposta-texto sup a {
+  display: inline-block;
+  min-width: 1.25rem;
+  padding: 0 0.3rem;
+  margin-left: 0.1rem;
+  border-radius: 6px;
+  background: var(--primaria-clara);
+  font-family: var(--fonte-ui);
+  font-size: 0.72rem;
+  font-weight: 600;
+  text-align: center;
+  text-decoration: none;
+}
+
+.msg-corpo .aviso {
+  margin: 0 0 0.75rem;
+}
+
+.fontes {
+  margin-top: 0.9rem;
+  padding-top: 0.6rem;
+  border-top: 1px solid var(--borda);
+  font-size: 0.9rem;
+  color: var(--texto-suave);
+}
+
+.fontes-titulo {
+  margin: 0 0 0.25rem;
+  font-weight: 600;
   color: var(--texto);
 }
 
-.nav a:hover {
-  background: var(--fundo);
+.fontes ol {
+  margin: 0;
+  padding-left: 1.4rem;
 }
 
-.nav a.ativo {
-  color: var(--primaria);
-  font-weight: 600;
-  box-shadow: inset 0 -3px 0 var(--primaria);
-  border-radius: var(--raio) var(--raio) 0 0;
+.fontes li {
+  padding: 0.1rem 0;
+  overflow-wrap: anywhere;
 }
 
-.conteudo {
-  padding-block: 1.5rem 3rem;
+.fontes li:target {
+  background: var(--primaria-clara);
+  border-radius: 4px;
+}
+
+.msg-erro {
+  padding: 0.75rem 1rem;
+  border-radius: var(--raio);
+  background: var(--erro-fundo);
+  color: var(--erro);
+}
+
+.msg-erro p {
+  margin: 0 0 0.5rem;
+}
+
+.pensando {
+  margin: 0.2rem 0 0;
+  font-family: var(--fonte-leitura);
+  color: var(--texto-suave);
+}
+
+.pontinhos::after {
+  content: "…";
+  display: inline-block;
+  animation: pulsar 1.2s ease-in-out infinite;
+}
+
+@keyframes pulsar {
+  0%,
+  100% {
+    opacity: 0.25;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+/* Caixa de texto: fica no pé da conversa. */
+.compositor {
+  position: sticky;
+  bottom: 0;
+  width: 100%;
+  max-width: 46rem;
+  margin-inline: auto;
+  padding: 0.5rem 1.25rem 0.75rem;
+  background: linear-gradient(to bottom, rgba(16, 20, 27, 0), var(--fundo) 1.25rem);
+}
+
+.compositor-caixa {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.35rem;
+  padding: 0.75rem 0.75rem 0.6rem 1rem;
+  border: 1px solid var(--borda-forte);
+  border-radius: 20px;
+  background: var(--superficie);
+  box-shadow: 0 4px 18px rgba(0, 0, 0, 0.35);
+}
+
+.compositor-caixa:focus-within {
+  border-color: var(--texto-suave);
+}
+
+.compositor textarea {
+  width: 100%;
+  min-height: 1.6rem;
+  max-height: 220px;
+  padding: 0.2rem 0;
+  border: none;
+  outline: none;
+  resize: none;
+  background: transparent;
+  font-size: 1rem;
+  line-height: 1.5;
+}
+
+.compositor-rodape {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+select.compositor-tema {
+  width: auto;
+  max-width: min(15rem, 70%);
+  min-height: 36px;
+  padding: 0.25rem 0.6rem;
+  border-color: var(--borda);
+  border-radius: 999px;
+  font-size: 0.85rem;
+  color: var(--texto-suave);
+}
+
+button.enviar {
+  display: inline-grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  min-height: 40px;
+  padding: 0;
+  border-radius: 12px;
+}
+
+.compositor-dica {
+  margin: 0.4rem 0 0;
+  text-align: center;
+  font-size: 0.75rem;
+  color: var(--texto-suave);
+}
+
+/* Conversa nova: saudação e caixa no meio da tela. */
+.chat-vazio {
+  justify-content: center;
+}
+
+.boas-vindas {
+  width: 100%;
+  max-width: 46rem;
+  margin-inline: auto;
+  padding: 2rem 0 18vh;
+  text-align: center;
+}
+
+.boas-vindas h1 {
+  font-size: clamp(1.8rem, 4vw, 2.4rem);
+  margin-bottom: 1.5rem;
+  padding-inline: 1.25rem;
+}
+
+.boas-vindas .compositor {
+  position: static;
+  background: none;
+  text-align: left;
+}
+
+.sugestoes {
+  list-style: none;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0.5rem;
+  margin: 0.75rem 0 0;
+  padding: 0 1.25rem;
+}
+
+.sugestoes button {
+  min-height: 40px;
+  padding: 0.4rem 0.9rem;
+  border: 1px solid var(--borda);
+  border-radius: 999px;
+  background: var(--superficie);
+  color: var(--texto);
+  font-size: 0.9rem;
+}
+
+.sugestoes button:not(:disabled):hover {
+  background: var(--lateral);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pontinhos::after,
+  .conversa-pendente {
+    animation: none;
+    opacity: 1;
+  }
 }
 
 /* --- Controles: área de toque mínima de 44 px --- */
@@ -175,7 +691,7 @@ button {
   border: 1px solid var(--primaria);
   border-radius: var(--raio);
   background: var(--primaria);
-  color: #fff;
+  color: var(--sobre-primaria);
   cursor: pointer;
 }
 
@@ -290,49 +806,6 @@ select {
   flex-wrap: wrap;
   gap: 0.4rem;
   margin: 0 0 0.75rem;
-}
-
-/* --- Perguntar --- */
-
-.form-pergunta {
-  display: grid;
-  gap: 0.5rem;
-}
-
-.form-pergunta label {
-  font-weight: 600;
-}
-
-.form-pergunta button {
-  justify-self: start;
-  margin-top: 0.5rem;
-}
-
-.resposta-texto {
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  background: var(--superficie);
-  border: 1px solid var(--borda);
-  border-radius: var(--raio);
-  padding: 1rem;
-}
-
-.resposta-texto sup a {
-  padding: 0 0.15rem;
-  font-weight: 600;
-}
-
-.fontes li {
-  margin-bottom: 0.4rem;
-  overflow-wrap: anywhere;
-}
-
-.fontes li:target {
-  background: var(--primaria-clara);
-}
-
-.fonte-tema {
-  color: var(--texto-suave);
 }
 
 /* --- Configurar simulado --- */
@@ -515,19 +988,19 @@ button.link:not(:disabled):hover {
 .alternativa.escolhida .letra {
   background: var(--primaria);
   border-color: var(--primaria);
-  color: #fff;
+  color: var(--sobre-primaria);
 }
 
 .alternativa.certa .letra {
   background: var(--ok);
   border-color: var(--ok);
-  color: #fff;
+  color: var(--sobre-primaria);
 }
 
 .alternativa.errada .letra {
   background: var(--erro);
   border-color: var(--erro);
-  color: #fff;
+  color: var(--sobre-primaria);
 }
 
 .alternativa {
@@ -732,7 +1205,4 @@ summary {
 
 .lista-revisao {
   margin-top: 1rem;
-}
-html {
-  scrollbar-gutter: stable;
 }

@@ -107,7 +107,7 @@ depois de subir o servidor pode demorar, porque o modelo de embeddings é carreg
 
 ## Interface web
 
-Uma SPA em React (Vite + TypeScript), em `web/`, com as telas Perguntar, Simulado, Desempenho e Revisão. O próprio
+Uma SPA em React (Vite + TypeScript), em `web/`, com um chat sobre o material (conversas salvas no navegador, barra lateral com o histórico) e as telas Simulado, Desempenho e Revisão. O próprio
 `rag servir` entrega a interface junto com a API, num único processo. Requer **Node ≥ 20** só para compilar.
 
 ```bash
