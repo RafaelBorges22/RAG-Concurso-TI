@@ -1,65 +1,165 @@
 # RAG Concurso TI
 
-Assistente de estudo para concursos de TI (Analista — Desenvolvimento de Sistemas) construído como **RAG**
-(Retrieval-Augmented Generation) sobre 25 PDFs de material próprio. Ele responde perguntas **somente** com base no
-material e cita a fonte de cada afirmação (`DOC 08, p. 12, Teoria essencial`).
+Um assistente de estudo para concursos de TI (Analista — Desenvolvimento de Sistemas).
 
-> Status: **Planos 1 a 4 concluídos**: ingestão, busca híbrida e perguntas com citações via linha de comando;
-> importação das provas reais, classificação por tema e avaliação do RAG; simulados, desempenho e revisão de erros
-> (pelo terminal e por uma API local); interface web em React servida pelo `rag servir`.
-> Próximas etapas: questões geradas por IA e demo online.
+Você faz uma pergunta e ele responde **usando só o seu material de estudo** (25 PDFs), dizendo de onde tirou cada
+informação, por exemplo `DOC 08, p. 12, Teoria essencial`. Se o material não falar do assunto, ele diz isso em vez
+de inventar.
 
-## Como funciona
+Além de responder perguntas, ele monta **simulados** com questões de provas reais, mostra seu **desempenho** por tema
+e guarda as questões que você errou para **revisão**.
 
-Explicação didática com diagramas interativos: [`docs/como-funciona.html`](docs/como-funciona.html) (abra no navegador).
+> Quer entender o funcionamento passo a passo? Abra [`docs/como-funciona.html`](docs/como-funciona.html) no
+> navegador: é uma explicação didática com diagramas interativos.
 
+## O que dá para fazer
+
+| Recurso | Para que serve |
+|---|---|
+| **Chat** | Perguntar sobre o material e receber a resposta com as fontes. |
+| **Simulado** | Responder questões de provas reais e do material, uma por vez, com o gabarito comentado. |
+| **Desempenho** | Ver seu acerto por tema e por banca, e qual tema estudar primeiro. |
+| **Revisão** | Refazer as questões que você errou até acertar duas vezes seguidas. |
+
+Tudo isso funciona pelo navegador (interface web) ou pelo terminal.
+
+## Como funciona, em 3 ideias
+
+### 1. Preparar o material (feito uma vez)
+
+Os PDFs são lidos, limpos e divididos em trechos pequenos. Cada trecho vira um "vetor" (uma lista de números que
+representa o sentido do texto) e tudo é guardado em um banco local.
+
+```mermaid
+flowchart LR
+    A["📄 25 PDFs<br/>em Documents/"] --> B["Limpeza e divisão<br/>pelas 7 seções do material"]
+    B --> C["499 trechos<br/>com DOC, tema, seção e página"]
+    C --> D[("Banco SQLite<br/>trechos + questões")]
+    C --> E["Modelo de embeddings<br/>(roda no seu PC)"]
+    E --> F[("Índice de vetores")]
 ```
-Documents/*.pdf ──► ingestão (limpeza, 7 seções, trechos, metadados) ──► SQLite (trechos + 230 questões)
-                                     │
-                                     └─► embeddings locais (multilingual-e5-small, CPU) ──► índice NumPy
-pergunta ──► busca híbrida: vetores + BM25 ──► fusão RRF ──► top-5 trechos ──► LLM (Gemini/Groq) ──► resposta + fontes
+
+Cada PDF segue o mesmo esqueleto (Mapa do tema, Teoria essencial, Tabelas de comparação, Pegadinhas de banca,
+Questões inéditas, Resumo de revisão, Checklist). A divisão respeita essas seções, então uma "pegadinha" nunca é
+cortada ao meio. Se você trocar um PDF, só ele é processado de novo.
+
+### 2. Encontrar os trechos certos
+
+Quando você pergunta algo, duas buscas rodam ao mesmo tempo, e cada uma é boa em uma coisa:
+
+```mermaid
+flowchart LR
+    P["❓ Sua pergunta"] --> S["Busca por sentido<br/>(vetores)<br/><i>acha sinônimos e paráfrases</i>"]
+    P --> K["Busca por palavra<br/>(BM25)<br/><i>acha termos exatos:<br/>UNION ALL, LGPD, art. 37</i>"]
+    S --> R["Junta as duas listas<br/>(fusão RRF)"]
+    K --> R
+    R --> T["🏆 Os 5 melhores trechos"]
 ```
 
-- **Ingestão estruturada.** Todo PDF segue o mesmo esqueleto (Mapa do tema, Teoria essencial, Tabelas de comparação,
-  Pegadinhas de banca, Questões inéditas, Resumo de revisão, Checklist). A divisão respeita essas seções e nunca corta
-  uma "pegadinha" ao meio. Cada trecho guarda DOC, tema, prioridade (A/B/M), seção e páginas.
-- **Busca híbrida.** A busca semântica (embeddings E5 multilíngues) encontra o sentido. O BM25 encontra termos exatos
-  como `UNION ALL`, `LGPD` ou `art. 37`. As duas listas são fundidas por Reciprocal Rank Fusion.
-- **Respostas fundamentadas.** O LLM recebe só os trechos recuperados e precisa citar `[n]`. Citações inválidas são
-  descartadas, e uma resposta sem citação vem com um aviso. Quando o material não cobre a pergunta, a resposta é
-  exatamente `O material não cobre esta pergunta.`
-- **Custo zero.** Os embeddings rodam na CPU e o LLM usa o tier gratuito de APIs compatíveis com OpenAI, com fallback
-  automático Gemini → Groq e cache de respostas.
-- **Incremental.** Só PDFs novos, alterados ou removidos são reprocessados (hash por arquivo).
+### 3. Responder com as fontes
+
+Os 5 trechos vão para o modelo de linguagem (LLM), que recebe uma ordem clara: responder **só** com aquilo e citar
+cada trecho usado.
+
+```mermaid
+sequenceDiagram
+    actor Você
+    participant App as RAG Concursos
+    participant LLM as LLM (Gemini ou Groq)
+    Você->>App: "Qual a diferença entre UNION e UNION ALL?"
+    App->>App: busca os 5 trechos mais relevantes
+    App->>LLM: pergunta + trechos numerados [1] a [5]
+    LLM-->>App: resposta citando [3] e [5]
+    App->>App: confere se as citações existem
+    App-->>Você: resposta + fontes (DOC 01, p. 6...)
+```
+
+As garantias:
+
+- Citação que não corresponde a nenhum trecho é descartada.
+- Resposta sem nenhuma citação aparece com um aviso.
+- Se o material não cobre a pergunta, a resposta é `O material não cobre esta pergunta.`
+
+### E o estudo?
+
+Simulado, desempenho e revisão **não usam o LLM**: só o banco de questões e o seu histórico.
+
+```mermaid
+flowchart LR
+    Q[("Banco de questões<br/>provas reais + material")] --> S["Simulado"]
+    S --> R{"Acertou?"}
+    R -- sim --> D["Desempenho<br/>por tema e banca"]
+    R -- não --> V["Lista de revisão"]
+    V -- "2 acertos seguidos" --> D
+    V --> S
+    D --> F["Sugestão de foco:<br/>acerto baixo + tema prioritário"]
+```
+
+Questões anuladas ou incompletas nunca entram. As de gabarito ainda preliminar aparecem com o selo
+`gabarito preliminar`.
+
+## Custo
+
+Zero. O modelo de embeddings roda no seu computador, e o LLM usa o plano gratuito do Gemini ou da Groq. Se um
+provedor estourar a cota, o outro é usado automaticamente, e respostas repetidas saem de um cache.
 
 ## Instalação
 
-Requisitos: [uv](https://docs.astral.sh/uv/). Ele instala o Python 3.12 sozinho.
+Você precisa só do [uv](https://docs.astral.sh/uv/), que instala o Python 3.12 sozinho.
 
 ```bash
-uv sync
-cp .env.example .env      # preencha ao menos um provedor de LLM (veja abaixo)
-uv run rag ingest         # 1ª vez baixa o modelo de embeddings (~470 MB) e indexa os PDFs
+uv sync                   # instala as dependências
+cp .env.example .env      # cria o arquivo de configuração
+uv run rag ingest         # prepara o material (a 1ª vez baixa ~470 MB do modelo de embeddings)
 ```
 
-### Configurando o LLM (gratuito)
+### Chave do LLM (gratuita)
 
-1. Crie uma chave gratuita no [Google AI Studio](https://aistudio.google.com/apikey) e/ou no
+1. Crie uma chave no [Google AI Studio](https://aistudio.google.com/apikey) e/ou no
    [console da Groq](https://console.groq.com/keys).
-2. No `.env`, preencha `GEMINI_API_KEY` + `GEMINI_MODEL` e/ou `GROQ_API_KEY` + `GROQ_MODEL`, usando um modelo
-   gratuito vigente (veja os links de modelos no `.env.example`).
-3. `LLM_PROVIDERS` define a ordem de tentativa. Se o primeiro estourar a cota, o próximo é usado.
+2. No `.env`, preencha `GEMINI_API_KEY` + `GEMINI_MODEL` e/ou `GROQ_API_KEY` + `GROQ_MODEL`. Os links para ver os
+   modelos gratuitos atuais estão no `.env.example`.
+3. `LLM_PROVIDERS` diz qual provedor tentar primeiro.
 
-## Uso
+> Rode os comandos sempre a partir da pasta raiz do projeto.
+
+## Usando pelo navegador
+
+A interface web precisa ser compilada uma vez (requer **Node 20 ou mais novo**):
 
 ```bash
-uv run rag buscar "diferença entre UNION e UNION ALL"          # só a busca, sem LLM
-uv run rag perguntar "Qual a diferença entre UNION e UNION ALL?"
-uv run rag perguntar "O que é ataque man-in-the-middle?" --doc 8
-uv run rag perguntar "Quais as pegadinhas de JOIN?" --secao "Pegadinhas de banca"
+cd web && npm install && npm run build
+cd .. && uv run rag servir
 ```
 
-Exemplo real de `buscar`, sobre o índice completo (25 PDFs → 499 trechos):
+Depois abra **http://127.0.0.1:8000/**. Você verá um chat com uma barra lateral: nela ficam as conversas recentes
+(salvas só no seu navegador) e os atalhos para Simulado, Desempenho e Revisão.
+
+Dicas:
+
+- A primeira resposta depois de ligar o servidor demora um pouco, porque o modelo de embeddings está sendo carregado.
+- Rodou `rag ingest` de novo? Reinicie o `rag servir` para ele ler o índice novo.
+- Sem o build em `web/dist/`, o servidor sobe só a API e a página explica como compilar. Para usar outra pasta,
+  defina `WEB_DIR`.
+
+## Usando pelo terminal
+
+```bash
+# Perguntar
+uv run rag perguntar "Qual a diferença entre UNION e UNION ALL?"
+uv run rag perguntar "O que é ataque man-in-the-middle?" --doc 8              # só no DOC 08
+uv run rag perguntar "Quais as pegadinhas de JOIN?" --secao "Pegadinhas de banca"
+uv run rag buscar "diferença entre UNION e UNION ALL"                         # só mostra os trechos, sem LLM
+
+# Estudar
+uv run rag simulado -n 10                  # 10 questões; digite "s" para encerrar
+uv run rag simulado --doc 1 --banca FGV    # filtros: --doc, --banca, --origem prova|material|ia
+uv run rag simulado --distribuicao-real    # mesma proporção de temas das provas reais
+uv run rag simulado --revisao              # só as questões que você errou
+uv run rag desempenho                      # acerto por tema e banca, e o foco sugerido
+```
+
+Exemplo de `buscar`:
 
 ```
 $ uv run rag buscar "ataque man-in-the-middle no Diffie-Hellman" --k 3
@@ -68,128 +168,92 @@ $ uv run rag buscar "ataque man-in-the-middle no Diffie-Hellman" --k 3
 [3] DOC 08, p. 11–12, Tabelas de comparação (0.0280)
 ```
 
-> Rode os comandos a partir da raiz do projeto: o `.env` e as pastas `Documents/` e `data/` são relativos a ela.
+Seu histórico de estudo fica em `data/desempenho.db`. Ele não vai para o git e continua lá mesmo se você reconstruir
+o material.
 
-## Estudar
+## Avaliação: o RAG ajuda mesmo?
 
-Simulados com as questões do banco (provas reais e questões do material). Questões anuladas ou incompletas nunca
-entram; as de gabarito preliminar aparecem com o selo `gabarito preliminar`.
+Esta parte mede se o assistente acerta mais questões de prova **com** o material do que **sem** ele. É opcional.
+
+Antes, você precisa:
+
+- ter rodado `uv run rag ingest`;
+- ter os PDFs das provas em `ProvasEGabaritos/`. Essa pasta **não** está no repositório, porque os PDFs têm marca
+  d'água com dados de quem baixou. Os nomes de arquivo esperados estão em `provas.yaml`.
 
 ```bash
-uv run rag simulado -n 10                       # 10 questões, uma por vez; "s" encerra e mantém as respostas
-uv run rag simulado --doc 1 --banca FGV         # filtros repetíveis: --doc, --banca, --origem prova|material|ia
-uv run rag simulado --distribuicao-real         # segue a proporção de temas das provas reais
-uv run rag simulado --revisao                   # só questões erradas que ainda estão na revisão
-uv run rag desempenho                           # acerto por tema e banca, foco sugerido, questões em revisão
-uv run rag servir                               # API e interface web em http://127.0.0.1:8000 (--host, --port)
+uv run rag importar-provas   # importa as questões das provas reais
+uv run rag classificar       # descobre o tema (DOC) de cada questão, com o LLM
+uv run rag avaliar           # compara com/sem RAG e grava docs/avaliacao.md
 ```
 
-Uma questão errada entra na lista de revisão e sai depois de 2 acertos seguidos. O foco sugerido cruza o acerto
-baixo com a prioridade A/B/M do tema.
+- `uv run rag avaliar --limite 5` faz um teste rápido com poucas questões.
+- Se a cota do LLM acabar no meio, o comando para (código 2) e guarda o que já fez. Rode de novo mais tarde e ele
+  continua de onde parou.
+- O resultado fica em [`docs/avaliacao.md`](docs/avaliacao.md).
 
-O histórico (simulados, respostas e revisão) fica em `data/desempenho.db`, fora do git, e sobrevive a reconstruir o
-`rag.db`. Esses comandos não chamam o LLM; só `POST /api/perguntar` usa o LLM.
+> Atenção: o material foi escrito a partir destas mesmas provas, então os números tendem a ser otimistas e não
+> garantem o mesmo resultado em provas novas.
 
-Rotas da API (`rag servir`; o gabarito e o comentário só saem depois de a questão ser respondida):
+## API
 
-- `GET /api/filtros`
-- `POST /api/simulados`
-- `GET /api/simulados/{id}`
-- `POST /api/respostas`
-- `GET /api/desempenho`
-- `GET /api/revisao`
-- `POST /api/perguntar`
+O `rag servir` também oferece uma API local, usada pela interface web. O gabarito e o comentário de uma questão só
+aparecem depois que ela é respondida.
 
-Erros vêm como `{"detail": "texto"}` (inclusive os 422 de validação).
+| Rota | O que faz |
+|---|---|
+| `GET /api/filtros` | Temas, bancas e origens disponíveis |
+| `POST /api/simulados` | Cria um simulado |
+| `GET /api/simulados/{id}` | Abre um simulado |
+| `POST /api/respostas` | Registra uma resposta |
+| `GET /api/desempenho` | Acerto por tema e banca |
+| `GET /api/revisao` | Questões em revisão |
+| `POST /api/perguntar` | Pergunta ao material (única rota que usa o LLM) |
 
-Depois de rodar `rag ingest`, reinicie o `rag servir`: o índice de busca é carregado uma única vez. A primeira resposta
-depois de subir o servidor pode demorar, porque o modelo de embeddings é carregado nesse momento.
+Erros sempre vêm no formato `{"detail": "texto"}`.
 
-## Interface web
+## Para quem vai mexer no código
 
-Uma SPA em React (Vite + TypeScript), em `web/`, com um chat sobre o material (conversas salvas no navegador, barra lateral com o histórico) e as telas Simulado, Desempenho e Revisão. O próprio
-`rag servir` entrega a interface junto com a API, num único processo. Requer **Node ≥ 20** só para compilar.
+### Testes
 
 ```bash
-cd web && npm install && npm run build          # uma vez, e de novo sempre que mudar o front-end
-cd .. && uv run rag servir                      # imprime "Interface web: http://127.0.0.1:8000/"; abra essa URL
+uv run pytest                          # testes rápidos (LLM e embeddings falsos)
+uv run pytest -m "slow or not slow"    # inclui a leitura de todos os PDFs
+cd web && npm test                     # testes da interface (Vitest + Testing Library)
 ```
 
-Sem o build (`web/dist/`), o `rag servir` avisa e sobe só a API; a página inicial responde 503 explicando como
-compilar. Para outra pasta de build, defina `WEB_DIR`.
+### Front-end com recarga automática
 
-Desenvolvimento do front-end (com o `rag servir` rodando em outro terminal):
+Com o `rag servir` rodando em outro terminal:
 
 ```bash
-cd web
-npm run dev                                     # Vite com recarga automática; /api vai por proxy para 127.0.0.1:8000
-npm test                                        # testes do front-end (Vitest + Testing Library)
+cd web && npm run dev      # as chamadas /api vão para 127.0.0.1:8000
 ```
 
-## Avaliação
+### Onde fica cada coisa
 
-Mede o quanto o RAG ajuda em questões reais de prova.
-
-Pré-requisitos:
-- `uv run rag ingest` já rodado: a classificação usa os temas dos DOCs ingeridos e a avaliação usa o índice.
-  Sem documentos ingeridos, `classificar` sai com erro antes de chamar o LLM.
-- Os PDFs das provas e gabaritos em `ProvasEGabaritos/`. Essa pasta **não** está no repositório (os PDFs têm
-  marca d'água com dados de quem baixou) e precisa ser obtida à parte; os nomes de arquivo esperados estão em
-  `provas.yaml`.
-
-Passos, a partir da raiz do projeto:
-
-```bash
-uv run rag importar-provas   # lê provas.yaml e importa as questões das provas reais
-uv run rag classificar       # classifica cada questão de prova no DOC (tema); retoma de onde parou
-uv run rag avaliar           # recuperação@k e acerto com/sem RAG; grava docs/avaliacao.md
 ```
-
-Para um teste rápido antes da rodada completa, `uv run rag avaliar --limite 5` avalia só as primeiras questões de
-cada conjunto; o relatório diz que é uma amostra e não deve ser lido como o resultado da avaliação.
-
-`classificar` e `avaliar` usam o LLM e guardam cada resposta já obtida: se a cota acabar, o comando sai com
-código 2 (o `avaliar` ainda grava o relatório parcial) e basta rodar de novo mais tarde. O cache da avaliação é
-chaveado pelo prompt enviado: depois de reindexar, só o modo com RAG (cujos trechos mudaram) é perguntado de novo.
-O resultado fica em
-[`docs/avaliacao.md`](docs/avaliacao.md), com N por tabela, por banca, com e sem o DOC 24 (legislação), e só ids de
-questões (nunca o texto delas).
-
-> Avaliação in-sample: o material de estudo foi escrito a partir destas mesmas provas, então estes números tendem a ser otimistas e não medem generalização para provas novas.
-
-## Testes
-
-```bash
-uv run pytest                      # rápidos (usam embedder e LLM falsos)
-uv run pytest -m "slow or not slow"  # inclui a leitura do corpus inteiro
+src/rag_concursos/
+  pdf_text.py               lê e limpa as páginas dos PDFs
+  material/                 entende as 7 seções, divide em trechos, extrai questões inéditas
+  ingest.py                 preparação do material (só reprocessa o que mudou)
+  index/                    embeddings, índice de vetores, BM25 e busca híbrida
+  llm/client.py             conversa com o Gemini/Groq, com troca automática
+  answer.py                 monta o pedido ao LLM, confere citações, usa o cache
+  provas/                   importação das provas reais e gabaritos
+  classificacao.py          tema de cada questão de prova
+  avaliacao.py              avaliação com/sem RAG
+  estudo/                   simulados, revisão e desempenho
+  storage/                  bancos SQLite (material e histórico de estudo)
+  api/                      API local (FastAPI), também entrega a interface web
+  cli.py                    todos os comandos "rag ..."
+provas.yaml                 configuração das provas reais
+web/                        interface web (React + Vite + TypeScript)
+docs/                       explicação didática, avaliação, planos de implementação
 ```
 
 ## Privacidade
 
-- `ProvasEGabaritos/` **não** é versionado. Os PDFs baixados têm marca d'água com dados de quem baixou.
+- `ProvasEGabaritos/` não é versionado: os PDFs têm marca d'água com dados de quem baixou.
 - O `.env` com as chaves de API não é versionado.
 - O material em `Documents/` é de autoria do mantenedor e é publicado junto com o projeto.
-
-## Estrutura
-
-```
-src/rag_concursos/
-  pdf_text.py            extração e limpeza das páginas
-  material/              parser das 7 seções, chunker, questões inéditas
-  storage/db.py          SQLite
-  index/                 embeddings, índice vetorial, BM25, busca híbrida
-  ingest.py              pipeline incremental
-  llm/client.py          cliente compatível com OpenAI + fallback
-  answer.py              prompt, citações, recusa, cache
-  provas/                provas reais: configuração, extrator de questões, gabarito, importador
-  classificacao.py       classificação das questões de prova por tema (DOC), com o LLM
-  avaliacao.py           recuperação@k e acerto com/sem RAG; relatório em Markdown
-  estudo/                simulados: seleção das questões, respostas e revisão, desempenho (lógica pura)
-  storage/desempenho_db.py  histórico de estudo em data/desempenho.db
-  api/                   API local (FastAPI) usada por `rag servir`; também serve web/dist
-  cli.py                 comandos ingest / buscar / perguntar / importar-provas / classificar / avaliar /
-                         simulado / desempenho / servir
-provas.yaml              provas reais: arquivos, banca, marcadores e formato de cada prova
-web/                     interface web (React + Vite + TypeScript): src/paginas, src/componentes, src/api.ts
-docs/superpowers/        design e planos de implementação
-```
