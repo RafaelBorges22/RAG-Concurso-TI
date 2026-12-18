@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Link, useParams } from "react-router";
 import { api, ApiError } from "../api";
+import { usarModoPublico } from "../modoPublico";
 import Carregando from "../componentes/Carregando";
 import Erro from "../componentes/Erro";
 import Questao from "../componentes/Questao";
@@ -209,6 +210,7 @@ function Avisos({
 }
 
 function ResultadoView({ sim, aoRever }: { sim: TSimulado; aoRever(i: number): void }) {
+  const publico = usarModoPublico();
   const r = resumo(sim);
   const pendente = indiceInicial(sim);
   return (
@@ -268,7 +270,11 @@ function ResultadoView({ sim, aoRever }: { sim: TSimulado; aoRever(i: number): v
       )}
       <p className="acoes">
         <Link to="/simulado">Novo simulado</Link>
-        <Link to="/desempenho">Ver desempenho</Link>
+        {publico ? (
+          <span className="dica">No site público as respostas não ficam salvas.</span>
+        ) : (
+          <Link to="/desempenho">Ver desempenho</Link>
+        )}
       </p>
     </>
   );

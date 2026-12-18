@@ -85,9 +85,15 @@ describe("cabeçalhos", () => {
     return new Headers((fetchFalso.mock.calls[i] as [string, RequestInit])[1].headers);
   }
 
-  it("toda chamada leva o identificador do navegador", async () => {
-    await api.desempenho();
-    expect(cabecalhos().get("X-Usuario")).toMatch(/^[0-9a-f-]{36}$/i);
+  it("o simulado criado fica na aba e é usado se o servidor não o guardou", async () => {
+    sessionStorage.clear();
+    const sim = { id: 42, criado_em: "x", total: 0, respondidas: 0, acertos: 0, questoes: [], indisponiveis: [], aviso: null };
+    fetchFalso.mockResolvedValueOnce(resposta(201, sim));
+    await api.criarSimulado({ quantidade: 1 });
+    fetchFalso.mockResolvedValueOnce(resposta(404, { detail: "Simulado não encontrado." }));
+    await expect(api.verSimulado(42)).resolves.toEqual(sim);
+    fetchFalso.mockResolvedValueOnce(resposta(404, { detail: "Simulado não encontrado." }));
+    await expect(api.verSimulado(7)).rejects.toMatchObject({ status: 404 });
   });
 
   it("a chave do LLM vai só na pergunta", async () => {

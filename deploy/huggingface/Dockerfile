@@ -3,4 +3,5 @@
 FROM ghcr.io/rafaelborges22/rag-concurso-ti:latest
 
 ENV MODO_PUBLICO=true \
-    LIMITE_PERGUNTAS_POR_MINUTO=10
+    LIMITE_PERGUNTAS_POR_MINUTO=10 \
+    LIMITE_ESCRITAS_POR_MINUTO=30

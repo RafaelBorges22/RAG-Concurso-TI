@@ -1,5 +1,5 @@
 // Único módulo que faz HTTP. O modo demo troca este objeto `api` por uma versão com localStorage.
-import { carregarChave, usuarioId } from "./preferencias";
+import { carregarChave } from "./preferencias";
 import type {
   Config,
   Desempenho,
@@ -38,14 +38,13 @@ async function detalheDoErro(resposta: Response): Promise<string> {
   return `Erro ${resposta.status}.`;
 }
 
-/** Toda chamada leva o identificador anônimo do navegador (no site público, separa o histórico). */
 export async function chamar<T>(
   metodo: string,
   caminho: string,
   corpo?: unknown,
   extras: Record<string, string> = {},
 ): Promise<T> {
-  const headers: Record<string, string> = { Accept: "application/json", "X-Usuario": usuarioId(), ...extras };
+  const headers: Record<string, string> = { Accept: "application/json", ...extras };
   const init: RequestInit = { method: metodo, headers };
   if (corpo !== undefined) {
     headers["Content-Type"] = "application/json";
@@ -73,12 +72,42 @@ function cabecalhosDoLLM(): Record<string, string> {
   return c ? { "X-LLM-Provedor": c.provedor, "X-LLM-Chave": c.chave, "X-LLM-Modelo": c.modelo } : {};
 }
 
+// No site público o servidor não guarda simulados: o criado fica nesta aba (sessionStorage) até ela fechar.
+const PREFIXO_SIMULADO = "rag-concursos:simulado:";
+
+function guardarSimulado(sim: Simulado): Simulado {
+  try {
+    sessionStorage.setItem(PREFIXO_SIMULADO + sim.id, JSON.stringify(sim));
+  } catch {
+    // sem armazenamento: o simulado só não sobrevive a recarregar a página
+  }
+  return sim;
+}
+
+function simuladoGuardado(id: number | string): Simulado | null {
+  try {
+    const bruto = sessionStorage.getItem(PREFIXO_SIMULADO + String(id));
+    return bruto ? (JSON.parse(bruto) as Simulado) : null;
+  } catch {
+    return null;
+  }
+}
+
+async function verSimulado(id: number | string): Promise<Simulado> {
+  try {
+    return await chamar<Simulado>("GET", `/api/simulados/${encodeURIComponent(String(id))}`);
+  } catch (e) {
+    const guardado = e instanceof ApiError && e.status === 404 ? simuladoGuardado(id) : null;
+    if (guardado) return guardado;
+    throw e;
+  }
+}
+
 export const api = {
   config: () => chamar<Config>("GET", "/api/config"),
   filtros: () => chamar<Filtros>("GET", "/api/filtros"),
-  criarSimulado: (c: NovoSimulado) => chamar<Simulado>("POST", "/api/simulados", c),
-  verSimulado: (id: number | string) =>
-    chamar<Simulado>("GET", `/api/simulados/${encodeURIComponent(String(id))}`),
+  criarSimulado: async (c: NovoSimulado) => guardarSimulado(await chamar<Simulado>("POST", "/api/simulados", c)),
+  verSimulado,
   responder: (r: NovaResposta) => chamar<Resultado>("POST", "/api/respostas", r),
   desempenho: () => chamar<Desempenho>("GET", "/api/desempenho"),
   revisao: () => chamar<Revisao>("GET", "/api/revisao"),

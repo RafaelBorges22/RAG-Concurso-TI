@@ -5,6 +5,7 @@ import Erro from "../componentes/Erro";
 import { rotuloOrigem } from "../formato";
 import { montarCorpo } from "../simuladoEstado";
 import type { Filtros } from "../tipos";
+import { usarModoPublico } from "../modoPublico";
 import { usarCarga } from "../usarCarga";
 import { usarCriarSimulado } from "../usarCriarSimulado";
 
@@ -21,6 +22,7 @@ export default function ConfigurarSimulado() {
   const [quantidade, setQuantidade] = useState("10");
   const [distribuicaoReal, setDistribuicaoReal] = useState(false);
   const [somenteRevisao, setSomenteRevisao] = useState(false);
+  const publico = usarModoPublico();
   const { criar, pendente: enviando, erro } = usarCriarSimulado();
 
   if (filtros.erro) {
@@ -53,7 +55,7 @@ export default function ConfigurarSimulado() {
         origens,
         quantidade,
         distribuicao_real: distribuicaoReal,
-        somente_revisao: somenteRevisao,
+        somente_revisao: !publico && somenteRevisao,
       }),
     );
   }
@@ -134,10 +136,12 @@ export default function ConfigurarSimulado() {
           <input type="checkbox" checked={distribuicaoReal} onChange={(e) => setDistribuicaoReal(e.target.checked)} />
           <span>Seguir a distribuição real das provas</span>
         </label>
-        <label className="opcao">
-          <input type="checkbox" checked={somenteRevisao} onChange={(e) => setSomenteRevisao(e.target.checked)} />
-          <span>Só questões em revisão</span>
-        </label>
+        {!publico && (
+          <label className="opcao">
+            <input type="checkbox" checked={somenteRevisao} onChange={(e) => setSomenteRevisao(e.target.checked)} />
+            <span>Só questões em revisão</span>
+          </label>
+        )}
         {erro && <Erro erro={erro} />}
         <button type="submit" disabled={enviando || vazio}>
           {enviando ? "Montando o simulado…" : "Criar simulado"}

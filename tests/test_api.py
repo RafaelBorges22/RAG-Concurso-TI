@@ -449,10 +449,8 @@ def test_sem_aquecer_embedder_fica_sob_demanda(settings):
     assert chamadas == []
 
 
-# --- Modo público: chave de cada visitante e histórico separado ---
+# --- Modo público: chave de cada visitante, sem histórico ---
 
-USUARIO_A = "1b4e28ba-2fa1-41d2-883f-0016d3cca427"
-USUARIO_B = "6fa459ea-ee8a-4ca4-894e-db77e160355e"
 CHAVE = "gsk_segredo_do_visitante_123"
 
 
@@ -464,8 +462,8 @@ def _cliente_publico(settings, llm_por_chave=None, **extra) -> TestClient:
     return TestClient(app)
 
 
-def _cabecalhos(usuario=USUARIO_A, chave=CHAVE, provedor="groq", modelo="modelo-x") -> dict:
-    h = {"X-Usuario": usuario}
+def _cabecalhos(chave=CHAVE, provedor="groq", modelo="modelo-x") -> dict:
+    h = {}
     if chave:
         h |= {"X-LLM-Provedor": provedor, "X-LLM-Chave": chave, "X-LLM-Modelo": modelo}
     return h
@@ -544,33 +542,6 @@ def test_modo_local_aceita_chave_do_navegador(settings, docs_dir, tmp_path):
     assert r.status_code == 200 and recebidos == [CHAVE]
 
 
-def test_publico_separa_o_historico_por_visitante(settings):
-    cliente = _cliente_publico(settings)
-    r = cliente.post("/api/respostas", json={"questao_id": "prv-p1-1", "alternativa": "B"},
-                     headers={"X-Usuario": USUARIO_A})
-    assert r.status_code == 200, r.text
-    a = cliente.get("/api/desempenho", headers={"X-Usuario": USUARIO_A}).json()
-    b = cliente.get("/api/desempenho", headers={"X-Usuario": USUARIO_B}).json()
-    assert a["respondidas"] == 1 and b["respondidas"] == 0
-    assert (settings.data_dir / "usuarios" / f"{USUARIO_A}.db").is_file()
-    assert not settings.desempenho_db.exists()
-
-
-@pytest.mark.parametrize("usuario", [None, "../../rag", "nao-e-uuid"])
-def test_publico_exige_visitante_valido(settings, usuario):
-    headers = {"X-Usuario": usuario} if usuario else {}
-    r = _cliente_publico(settings).get("/api/desempenho", headers=headers)
-    assert r.status_code == 400
-
-
-def test_modo_local_ignora_o_visitante(settings):
-    cliente = _cliente(settings)
-    cliente.post("/api/respostas", json={"questao_id": "prv-p1-1", "alternativa": "B"},
-                 headers={"X-Usuario": USUARIO_A})
-    assert cliente.get("/api/desempenho").json()["respondidas"] == 1
-    assert settings.desempenho_db.is_file()
-
-
 def test_limite_de_perguntas_por_minuto(settings, docs_dir, tmp_path):
     _ingerir_doc01(settings, docs_dir, tmp_path)
     cliente = _cliente_publico(settings, lambda p, c, m: FakeLLM(["Resposta [1]."] * 5),
@@ -578,3 +549,49 @@ def test_limite_de_perguntas_por_minuto(settings, docs_dir, tmp_path):
     codigos = [cliente.post("/api/perguntar", json={"pergunta": f"O que é SQL {i}?"},
                             headers=_cabecalhos()).status_code for i in range(3)]
     assert codigos == [200, 200, 429]
+
+
+# --- Segurança do modo público ---
+
+def test_publico_nao_grava_historico(settings):
+    cliente = _cliente_publico(settings)
+    sim = cliente.post("/api/simulados", json={"quantidade": 2})
+    assert sim.status_code == 201, sim.text
+    q = sim.json()["questoes"][0]
+    r = cliente.post("/api/respostas", json={"questao_id": q["id"], "alternativa": "B",
+                                             "simulado_id": sim.json()["id"]})
+    assert r.status_code == 200, r.text
+    assert r.json()["gabarito"] and r.json()["em_revisao"] is False
+    # respondida de novo: sem histórico, não há "já respondida"
+    assert cliente.post("/api/respostas", json={"questao_id": q["id"], "alternativa": "B"}).status_code == 200
+    assert not settings.desempenho_db.exists()
+    assert not (settings.data_dir / "usuarios").exists()
+
+
+@pytest.mark.parametrize("rota", ["/api/desempenho", "/api/revisao", "/api/simulados/1"])
+def test_publico_sem_rotas_de_historico(settings, rota):
+    assert _cliente_publico(settings).get(rota).status_code == 404
+
+
+def test_publico_recusa_simulado_so_de_revisao(settings):
+    r = _cliente_publico(settings).post("/api/simulados", json={"quantidade": 2, "somente_revisao": True})
+    assert r.status_code == 422
+
+
+def test_escritas_tem_limite_por_ip(settings):
+    cliente = _cliente_publico(settings, limite_escritas_por_minuto=2)
+    codigos = [cliente.post("/api/simulados", json={"quantidade": 1}).status_code for _ in range(3)]
+    assert codigos == [201, 201, 429]
+
+
+def test_ip_vem_do_proxy_confiavel_e_nao_do_que_o_cliente_forjou(settings, docs_dir, tmp_path):
+    _ingerir_doc01(settings, docs_dir, tmp_path)
+    cliente = _cliente_publico(settings, lambda p, c, m: FakeLLM(["Resposta [1]."] * 9),
+                               limite_perguntas_por_minuto=1)
+    def perguntar(xff):
+        return cliente.post("/api/perguntar", json={"pergunta": f"O que é SQL {xff}?"},
+                            headers=_cabecalhos() | {"X-Forwarded-For": xff}).status_code
+    # o cliente troca o valor da esquerda a cada pedido; o proxy acrescenta o IP real à direita
+    assert perguntar("1.1.1.1, 200.0.0.9") == 200
+    assert perguntar("2.2.2.2, 200.0.0.9") == 429
+    assert perguntar("3.3.3.3, 200.0.0.10") == 200

@@ -4,11 +4,12 @@ Rotas sob `/api` (a raiz fica livre para a SPA). Só `/api/perguntar` chama o LL
 """
 
 import logging
+from dataclasses import replace
 import random
 import sqlite3
 import threading
 import time
-import uuid
+import secrets
 from collections import deque
 from collections.abc import Callable, Iterator
 from contextlib import closing, contextmanager
@@ -109,25 +110,25 @@ class _Recursos:
 
 
 @contextmanager
-def _bancos(settings: Settings, historico: Path) -> Iterator[tuple[sqlite3.Connection, sqlite3.Connection]]:
+def _bancos(settings: Settings, historico: Path | str) -> Iterator[tuple[sqlite3.Connection, sqlite3.Connection]]:
     """Conexões de `rag.db` e do histórico desta requisição, abertas e fechadas na mesma thread."""
     with closing(db.connect(settings.db_path)) as conn, closing(ddb.connect(historico)) as dconn:
         yield conn, dconn
 
 
-def _historico(settings: Settings, x_usuario: str | None) -> Path:
-    """Banco de histórico da requisição: um por visitante no modo público, o de sempre no uso local."""
-    if not settings.modo_publico:
-        return settings.desempenho_db
-    try:
-        usuario = str(uuid.UUID(x_usuario or ""))
-    except ValueError:
-        raise HTTPException(400, "Identificador de visitante ausente ou inválido. Recarregue a página.") from None
-    return settings.desempenho_db_do_visitante(usuario)
+def _historico(settings: Settings) -> Path | str:
+    """Banco de histórico: o `desempenho.db` no uso local; no modo público, um banco vazio em memória que some ao
+    fim da requisição (o site público não guarda histórico de ninguém)."""
+    return ":memory:" if settings.modo_publico else settings.desempenho_db
+
+
+_SEM_HISTORICO = "O site público não guarda histórico: desempenho e revisão ficam só no uso local."
 
 
 class _Limite:
     """Janela deslizante de 60 s por chave (IP). `por_minuto` 0 desliga."""
+
+    _MAX_CHAVES = 10_000  # acima disso, varre as chaves sem pedidos recentes
 
     def __init__(self, por_minuto: int):
         self.por_minuto = por_minuto
@@ -139,6 +140,8 @@ class _Limite:
             return True
         agora = time.monotonic()
         with self._lock:
+            if len(self._vezes) > self._MAX_CHAVES:
+                self._vezes = {k: f for k, f in self._vezes.items() if f and agora - f[-1] < 60}
             fila = self._vezes.setdefault(chave, deque())
             while fila and agora - fila[0] >= 60:
                 fila.popleft()
@@ -146,6 +149,20 @@ class _Limite:
                 return False
             fila.append(agora)
             return True
+
+
+def _ip(request: Request, settings: Settings) -> str:
+    """IP do cliente. No modo público, o que o proxy confiável acrescentou ao `X-Forwarded-For`.
+
+    O cliente pode escrever o que quiser à esquerda do cabeçalho; cada proxy acrescenta à direita o endereço de quem
+    o chamou. Com `PROXIES_CONFIAVEIS` = n, vale o n-ésimo valor a partir da direita.
+    """
+    direto = request.client.host if request.client else "?"
+    if not settings.modo_publico:
+        return direto
+    valores = [v.strip() for v in request.headers.get("x-forwarded-for", "").split(",") if v.strip()]
+    n = settings.proxies_confiaveis
+    return valores[-n] if n > 0 and len(valores) >= n else direto
 
 
 def _sem_chave(texto: str, chave: str | None) -> str:
@@ -253,11 +270,15 @@ def create_app(settings: Settings, embedder_factory: Callable[[Settings], Embedd
         }
 
     @app.post("/api/simulados", status_code=201, response_model=schemas.Simulado)
-    def criar_simulado(corpo: schemas.NovoSimulado, x_usuario: str | None = Header(None)) -> dict:
+    def criar_simulado(request: Request, corpo: schemas.NovoSimulado) -> dict:
+        if not limite_escritas.permitir(_ip(request, settings)):
+            raise HTTPException(429, "Muitas ações em pouco tempo. Espere um minuto e tente de novo.")
+        if settings.modo_publico and corpo.somente_revisao:
+            raise HTTPException(422, _SEM_HISTORICO)
         f = Filtros(doc_ids=_ou_none(corpo.doc_ids), bancas=_ou_none(corpo.bancas),
                     origens=_ou_none(corpo.origens), quantidade=corpo.quantidade,
                     distribuicao_real=corpo.distribuicao_real, somente_revisao=corpo.somente_revisao)
-        with _bancos(settings, _historico(settings, x_usuario)) as (conn, dconn):
+        with _bancos(settings, _historico(settings)) as (conn, dconn):
             questoes = db.load_questions(conn)
             respondidas = {r.questao_id for r in ddb.listar_respostas(dconn)}
             em_revisao = [r.questao_id for r in ddb.revisao_listar(dconn)]
@@ -266,26 +287,36 @@ def create_app(settings: Settings, embedder_factory: Callable[[Settings], Embedd
             except ValueError as e:
                 raise HTTPException(422, str(e)) from e
             sid = ddb.criar_simulado(dconn, f.to_dict(), [q.id for q in escolhidas], ddb.agora_iso())
-            return _simulado(ddb.carregar_simulado(dconn, sid), conn, dconn)
+            sim = _simulado(ddb.carregar_simulado(dconn, sid), conn, dconn)
+        if settings.modo_publico:  # nada foi gravado; o navegador guarda o simulado enquanto a aba estiver aberta
+            sim["id"] = secrets.randbelow(2**31 - 1) + 1
+        return sim
 
     @app.get("/api/simulados/{simulado_id}", response_model=schemas.Simulado)
-    def ver_simulado(simulado_id: int, x_usuario: str | None = Header(None)) -> dict:
-        with _bancos(settings, _historico(settings, x_usuario)) as (conn, dconn):
+    def ver_simulado(simulado_id: int) -> dict:
+        if settings.modo_publico:
+            raise HTTPException(404, "Simulado não encontrado: no site público ele fica só na aba em que foi criado.")
+        with _bancos(settings, _historico(settings)) as (conn, dconn):
             sim = ddb.carregar_simulado(dconn, simulado_id)
             if sim is None:
                 raise HTTPException(404, "Simulado não encontrado.")
             return _simulado(sim, conn, dconn)
 
     @app.post("/api/respostas", response_model=schemas.Resultado)
-    def responder(corpo: schemas.NovaResposta, x_usuario: str | None = Header(None)) -> dict:
-        with _bancos(settings, _historico(settings, x_usuario)) as (conn, dconn):
+    def responder(request: Request, corpo: schemas.NovaResposta) -> dict:
+        if not limite_escritas.permitir(_ip(request, settings)):
+            raise HTTPException(429, "Muitas ações em pouco tempo. Espere um minuto e tente de novo.")
+        with _bancos(settings, _historico(settings)) as (conn, dconn):
             q = next((x for x in db.load_questions(conn) if x.id == corpo.questao_id), None)
             if q is None:
                 raise HTTPException(404, "Questão não encontrada.")
-            if corpo.simulado_id is not None and ddb.carregar_simulado(dconn, corpo.simulado_id) is None:
+            simulado_id = None if settings.modo_publico else corpo.simulado_id  # público: só corrige, não grava
+            if simulado_id is not None and ddb.carregar_simulado(dconn, simulado_id) is None:
                 raise HTTPException(404, "Simulado não encontrado.")
             try:
-                r = registrar_resposta(dconn, q, corpo.alternativa, corpo.simulado_id, ddb.agora_iso())
+                r = registrar_resposta(dconn, q, corpo.alternativa, simulado_id, ddb.agora_iso())
+                if settings.modo_publico:
+                    r = replace(r, em_revisao=False, acertos_seguidos=0)
             except RespostaDuplicada as e:
                 raise HTTPException(409, str(e)) from e
             except RespostaInvalida as e:
@@ -300,8 +331,10 @@ def create_app(settings: Settings, embedder_factory: Callable[[Settings], Embedd
         return _resultado(r, trechos)
 
     @app.get("/api/desempenho", response_model=schemas.Desempenho)
-    def desempenho(x_usuario: str | None = Header(None)) -> dict:
-        with _bancos(settings, _historico(settings, x_usuario)) as (conn, dconn):
+    def desempenho() -> dict:
+        if settings.modo_publico:
+            raise HTTPException(404, _SEM_HISTORICO)
+        with _bancos(settings, _historico(settings)) as (conn, dconn):
             d = calcular(ddb.listar_respostas(dconn), ddb.listar_simulados(dconn),
                          {q.id: q for q in db.load_questions(conn)}, db.load_temas(conn))
         tema = ("doc_id", "tema", "prioridade", "respondidas", "acertos")
@@ -317,14 +350,17 @@ def create_app(settings: Settings, embedder_factory: Callable[[Settings], Embedd
         }
 
     @app.get("/api/revisao", response_model=schemas.Revisao)
-    def revisao(x_usuario: str | None = Header(None)) -> dict:
-        with _bancos(settings, _historico(settings, x_usuario)) as (conn, dconn):
+    def revisao() -> dict:
+        if settings.modo_publico:
+            raise HTTPException(404, _SEM_HISTORICO)
+        with _bancos(settings, _historico(settings)) as (conn, dconn):
             temas = db.load_temas(conn)
             fila = questoes_em_revisao(dconn, {q.id: q for q in db.load_questions(conn)})
         return {"questoes": [{**_publica(q, temas), "acertos_seguidos": row.acertos_seguidos,
                               "ultima_tentativa": row.ultima_tentativa} for q, row in fila]}
 
     limite = _Limite(settings.limite_perguntas_por_minuto)
+    limite_escritas = _Limite(settings.limite_escritas_por_minuto)
 
     def _modelos_padrao() -> dict[str, str | None]:
         return {"groq": settings.groq_model or MODELOS_PADRAO["groq"],
@@ -352,8 +388,7 @@ def create_app(settings: Settings, embedder_factory: Callable[[Settings], Embedd
     def perguntar(request: Request, corpo: schemas.NovaPergunta,
                   x_llm_provedor: str | None = Header(None), x_llm_chave: str | None = Header(None),
                   x_llm_modelo: str | None = Header(None)) -> dict:
-        ip = request.client.host if request.client else "?"
-        if not limite.permitir(ip):
+        if not limite.permitir(_ip(request, settings)):
             raise HTTPException(429, "Muitas perguntas em pouco tempo. Espere um minuto e tente de novo.")
         try:
             retriever = recursos.retriever()

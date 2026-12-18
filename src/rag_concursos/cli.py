@@ -341,6 +341,5 @@ def servir(host: Annotated[str, typer.Option(help="Endereço de escuta.")] = "12
                    "Rode `cd web && npm install && npm run build`; a API sobe mesmo assim.")
     if settings.modo_publico:
         typer.echo("Modo público: cada visitante usa a própria chave de API e tem o próprio histórico.")
-    # No modo público o app fica atrás de um proxy (HTTPS); os cabeçalhos dele trazem o IP real do visitante.
-    proxy = {"proxy_headers": True, "forwarded_allow_ips": "*"} if settings.modo_publico else {}
-    uvicorn.run(create_app(settings, aquecer=True), host=host, port=port, **proxy)
+    # O IP real do visitante é lido do X-Forwarded-For pela própria API (PROXIES_CONFIAVEIS), não pelo uvicorn.
+    uvicorn.run(create_app(settings, aquecer=True), host=host, port=port)

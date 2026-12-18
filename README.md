@@ -276,9 +276,11 @@ Como funciona o modo público (`MODO_PUBLICO=true`):
 
 - **Chave:** vem do navegador a cada pergunta, é usada e descartada. Ela não é gravada nem aparece em mensagens de
   erro. Sem chave, o chat mostra onde adicioná-la; Simulado, Desempenho e Revisão funcionam sem chave.
-- **Histórico:** cada navegador recebe um identificador anônimo e tem o próprio histórico de estudo. Limpar os dados
-  do navegador começa um histórico novo.
-- **Limite de uso:** `LIMITE_PERGUNTAS_POR_MINUTO` (o Space usa 10 por IP) evita que alguém sobrecarregue o servidor.
+- **Sem histórico:** o site público não guarda nada de ninguém. O Simulado funciona e corrige cada resposta na
+  hora, mas as respostas não ficam salvas; Desempenho e Revisão aparecem só no uso local.
+- **Limite de uso:** por IP, `LIMITE_PERGUNTAS_POR_MINUTO` (o Space usa 10) e `LIMITE_ESCRITAS_POR_MINUTO` para criar
+  simulados e responder (o Space usa 30). O IP vem do proxy do Hugging Face (`PROXIES_CONFIAVEIS=1`), não do que o
+  navegador declara.
 
 ### Passo a passo no Hugging Face Spaces (gratuito)
 
@@ -304,8 +306,8 @@ flowchart LR
 Limites do plano gratuito do Spaces:
 
 - O Space "dorme" depois de um tempo sem visitas; a primeira visita depois disso demora alguns minutos.
-- O disco é temporário: o histórico de estudo dos visitantes some quando o Space reinicia. As conversas do chat
-  ficam no navegador e não são afetadas.
+- O disco é temporário, mas o modo público não grava nada nele: as conversas do chat ficam no navegador de cada
+  visitante.
 
 ## Para quem vai mexer no código
 

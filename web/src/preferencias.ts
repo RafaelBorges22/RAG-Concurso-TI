@@ -1,8 +1,5 @@
-// O que fica só neste navegador: o identificador anônimo do visitante e a chave do LLM.
+// O que fica só neste navegador: a chave do LLM.
 // Nada disso vai para o repositório nem fica guardado no servidor.
-import { novoId } from "./conversasEstado";
-
-export const CHAVE_USUARIO = "rag-concursos:usuario";
 export const CHAVE_LLM = "rag-concursos:llm:v1";
 
 export type Provedor = "groq" | "gemini";
@@ -20,22 +17,6 @@ function armazenamento(): Storage | null {
   } catch {
     return null;
   }
-}
-
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
-/** Identificador anônimo deste navegador (separa o histórico de estudo no site público). */
-export function usuarioId(): string {
-  const arm = armazenamento();
-  const salvo = arm?.getItem(CHAVE_USUARIO);
-  if (salvo && UUID.test(salvo)) return salvo;
-  const id = novoId();
-  try {
-    arm?.setItem(CHAVE_USUARIO, id);
-  } catch {
-    // sem armazenamento: o id vale só enquanto a página estiver aberta
-  }
-  return id;
 }
 
 export function carregarChave(): ChaveLLM | null {

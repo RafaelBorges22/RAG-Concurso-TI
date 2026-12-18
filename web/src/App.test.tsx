@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -45,5 +45,20 @@ describe("App", () => {
     expect(screen.queryByRole("link", { name: "Simulado" })).not.toBeInTheDocument();
     await usuario.click(screen.getByRole("button", { name: "Abrir a barra lateral" }));
     expect(screen.getByRole("link", { name: "Simulado" })).toBeInTheDocument();
+  });
+});
+
+describe("site público", () => {
+  it("a lateral esconde Desempenho e Revisão, que dependem de histórico", async () => {
+    vi.spyOn(api, "config").mockResolvedValue({ modo_publico: true, provedores: [] });
+    render(
+      <MemoryRouter>
+        <App />
+      </MemoryRouter>,
+    );
+    const estudar = screen.getByRole("navigation", { name: "Estudar" });
+    await waitFor(() => expect(within(estudar).queryByRole("link", { name: "Desempenho" })).not.toBeInTheDocument());
+    expect(within(estudar).queryByRole("link", { name: "Revisão" })).not.toBeInTheDocument();
+    expect(within(estudar).getByRole("link", { name: "Simulado" })).toBeInTheDocument();
   });
 });

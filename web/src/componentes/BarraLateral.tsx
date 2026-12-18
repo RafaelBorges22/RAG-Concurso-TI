@@ -1,5 +1,6 @@
 import { Link, NavLink, useMatch, useNavigate } from "react-router";
 import { usarConversas } from "../conversas";
+import { usarModoPublico } from "../modoPublico";
 import { IconeApagar, IconeChave, IconeDesempenho, IconeLateral, IconeNova, IconeRevisao, IconeSimulado } from "./Icones";
 
 const ESTUDO = [
@@ -18,6 +19,8 @@ export default function BarraLateral({ aoRecolher, aoNavegar }: Props) {
   const { conversas, pendentes, apagar } = usarConversas();
   const atual = useMatch("/c/:id")?.params.id;
   const navegar = useNavigate();
+  const publico = usarModoPublico();
+  const estudo = publico ? ESTUDO.filter((e) => e.para === "/simulado") : ESTUDO;
 
   function apagarConversa(id: string) {
     apagar(id);
@@ -48,7 +51,7 @@ export default function BarraLateral({ aoRecolher, aoNavegar }: Props) {
       </Link>
 
       <nav aria-label="Estudar" className="lateral-secao">
-        {ESTUDO.map(({ para, texto, Icone }) => (
+        {estudo.map(({ para, texto, Icone }) => (
           <NavLink
             key={para}
             to={para}
