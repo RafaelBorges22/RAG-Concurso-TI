@@ -16,6 +16,9 @@ LIMITE_ANOTACAO = 20_000
 LIMITE_CAMPO = 300
 LIMITE_OBSERVACAO = 2_000
 TRECHO_NO_PR = 3_000
+MAX_PAGINAS_PDF = 500
+MAX_TEXTO_PDF = 2_000_000  # caracteres extraídos; acima disso para de ler
+_TROCAS_MD = str.maketrans({"`": "ʼ", "<": "‹", ">": "›", "[": "⁅", "]": "⁆", "\r": " ", "\n": " "})
 _EXTENSOES = {".pdf": "conteudo.pdf", ".txt": "conteudo.txt", ".md": "conteudo.md", ".markdown": "conteudo.md"}
 
 
@@ -50,7 +53,17 @@ def _campo(valor: str | None, nome: str, limite: int = LIMITE_CAMPO, obrigatorio
 
 def _texto_do_pdf(dados: bytes) -> str:
     try:
-        paginas = [p.extract_text() or "" for p in PdfReader(io.BytesIO(dados)).pages]
+        leitor = PdfReader(io.BytesIO(dados))
+        if len(leitor.pages) > MAX_PAGINAS_PDF:
+            raise EnvioInvalido(f"O PDF tem mais de {MAX_PAGINAS_PDF} páginas.")
+        paginas, total = [], 0
+        for pagina in leitor.pages:
+            paginas.append(pagina.extract_text() or "")
+            total += len(paginas[-1])
+            if total > MAX_TEXTO_PDF:
+                break
+    except EnvioInvalido:
+        raise
     except Exception:  # PDF hostil pode quebrar o pypdf de muitos jeitos (IndexError, RecursionError...)
         raise EnvioInvalido("O arquivo não é um PDF válido.") from None
     texto = "\n".join(paginas).strip()
@@ -113,17 +126,22 @@ def meta_yaml(e: Envio) -> str:
     return yaml.safe_dump({c: valores[c] for c in CAMPOS_META}, allow_unicode=True, sort_keys=False)
 
 
+def _literal(valor: str) -> str:
+    """Campo do visitante como texto puro no PR: sem HTML, link, cabeçalho ou lista que esconda a revisão."""
+    return f"`{valor.translate(_TROCAS_MD)}`" if valor else "—"
+
+
 def corpo_do_pr(e: Envio) -> str:
     trecho = e.texto_extraido[:TRECHO_NO_PR]
     cortado = "\n\n_(texto cortado; o arquivo completo está no PR)_" if len(e.texto_extraido) > TRECHO_NO_PR else ""
     linhas = [
-        f"**Título:** {e.titulo}",
-        f"**Autor ou fonte:** {e.autor_ou_fonte}",
+        f"**Título:** {_literal(e.titulo)}",
+        f"**Autor ou fonte:** {_literal(e.autor_ou_fonte)}",
         f"**Tipo:** {'anotação' if e.tipo == 'anotacao' else 'arquivo'} (`{e.nome_conteudo}`)",
-        f"**Link:** {e.link or '—'}",
-        f"**Licença:** {e.licenca or '—'}",
-        f"**Enviado por:** {e.enviado_por or 'anônimo'} em {e.enviado_em}",
-        f"**Observação:** {e.observacao or '—'}",
+        f"**Link:** {_literal(e.link)}",
+        f"**Licença:** {_literal(e.licenca)}",
+        f"**Enviado por:** {_literal(e.enviado_por) if e.enviado_por else 'anônimo'} em {e.enviado_em}",
+        f"**Observação:** {_literal(e.observacao)}",
         "",
         "### Conferência antes do merge",
         "- [ ] O conteúdo é útil para o estudo e está correto",

@@ -451,6 +451,17 @@ def create_app(settings: Settings, embedder_factory: Callable[[Settings], Embedd
                    arquivo: UploadFile | None = File(None)) -> dict:
         """Valida o envio e abre um PR no repositório privado; nada fica guardado no servidor."""
         # desligado, limite por IP e tamanho do corpo já foram checados em _PortaoDeEnvio
+        # o teto de envios simultâneos cobre também a leitura do PDF, que é a parte pesada
+        if not publicando.acquire(blocking=False):
+            raise HTTPException(503, "Muitos envios agora. Tente de novo em alguns minutos.")
+        try:
+            return _contribuir(titulo, autor_ou_fonte, link, licenca, observacao, enviado_por, declaracao_direitos,
+                               texto, arquivo)
+        finally:
+            publicando.release()
+
+    def _contribuir(titulo, autor_ou_fonte, link, licenca, observacao, enviado_por, declaracao_direitos, texto,
+                    arquivo) -> dict:
         dados = arquivo.file.read(LIMITE_ARQUIVO + 1) if arquivo is not None else None
         try:
             envio = montar_envio(titulo=titulo, autor_ou_fonte=autor_ou_fonte, link=link, licenca=licenca,
@@ -460,15 +471,11 @@ def create_app(settings: Settings, embedder_factory: Callable[[Settings], Embedd
                                  agora=datetime.now(timezone.utc))
         except EnvioInvalido as e:
             raise HTTPException(422, str(e)) from None
-        if not publicando.acquire(blocking=False):
-            raise HTTPException(503, "Muitos envios agora. Tente de novo em alguns minutos.")
         try:
             publicar(envio)
         except FalhaGitHub as e:
             log.warning("Envio de contribuição falhou: %s", _sem_chave(str(e), settings.contribuicoes_token))
             raise HTTPException(502, "Não foi possível registrar o envio agora. Tente de novo mais tarde.") from None
-        finally:
-            publicando.release()
         return {"recebido": True}
     limite_escritas = _Limite(settings.limite_escritas_por_minuto)
 

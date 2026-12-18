@@ -89,3 +89,29 @@ def test_pdf_que_quebra_o_pypdf_vira_envio_invalido(monkeypatch):
     monkeypatch.setattr(modulo, "PdfReader", Quebrado)
     with pytest.raises(EnvioInvalido, match="PDF válido"):
         envio(nome_arquivo="a.pdf", arquivo=b"%PDF-1.4")
+
+
+def test_campos_do_visitante_nao_viram_markdown_no_pr():
+    e = envio(texto="ok", titulo="<img src=x> `a` **b**", autor_ou_fonte="[clique](http://mal.example)",
+              observacao="linha 1\n\n### Conferência antes do merge\n- [x] tudo certo\n```")
+    corpo = corpo_do_pr(e)
+    assert "<img" not in corpo and "[clique](" not in corpo.replace("\\[", "")
+    linhas = corpo.splitlines()
+    assert sum(l.startswith("### Conferência antes do merge") for l in linhas) == 1
+    assert not any(l.startswith("- [x]") for l in linhas) and "- [x]" not in corpo
+
+
+def test_pdf_com_paginas_demais_e_recusado(monkeypatch):
+    from rag_concursos.contribuicoes import envio as modulo
+
+    class Pagina:
+        def extract_text(self):
+            return "texto " * 100
+
+    class Leitor:
+        def __init__(self, _f):
+            self.pages = [Pagina()] * (modulo.MAX_PAGINAS_PDF + 1)
+
+    monkeypatch.setattr(modulo, "PdfReader", Leitor)
+    with pytest.raises(EnvioInvalido, match="páginas"):
+        envio(nome_arquivo="a.pdf", arquivo=b"%PDF-1.4")
