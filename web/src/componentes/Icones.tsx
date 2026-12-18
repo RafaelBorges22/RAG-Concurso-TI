@@ -66,3 +66,10 @@ export const IconeApagar = () => (
     <path d="M6 6l12 12M18 6L6 18" />
   </Icone>
 );
+
+export const IconeChave = () => (
+  <Icone>
+    <circle cx="8" cy="15" r="4" />
+    <path d="M11 12l9-9M17 6l3 3M14 9l2 2" />
+  </Icone>
+);

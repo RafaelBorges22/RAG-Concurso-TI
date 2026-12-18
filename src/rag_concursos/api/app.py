@@ -7,11 +7,14 @@ import logging
 import random
 import sqlite3
 import threading
+import time
+import uuid
+from collections import deque
 from collections.abc import Callable, Iterator
 from contextlib import closing, contextmanager
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, Header, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
@@ -31,7 +34,15 @@ from rag_concursos.estudo.respostas import (
 from rag_concursos.estudo.selecao import Filtros, elegivel, selecionar
 from rag_concursos.index.embedder import E5Embedder, Embedder
 from rag_concursos.index.hybrid import HybridRetriever, build_retriever
-from rag_concursos.llm.client import LLMClient, LLMError, LLMUnavailable, build_llm
+from rag_concursos.llm.client import (
+    BASE_URLS,
+    MODELOS_PADRAO,
+    LLMClient,
+    LLMError,
+    LLMUnavailable,
+    build_llm,
+    cliente_por_chave,
+)
 from rag_concursos.material.models import Question, format_fonte
 from rag_concursos.storage import db
 from rag_concursos.storage import desempenho_db as ddb
@@ -98,10 +109,48 @@ class _Recursos:
 
 
 @contextmanager
-def _bancos(settings: Settings) -> Iterator[tuple[sqlite3.Connection, sqlite3.Connection]]:
-    """Conexões de `rag.db` e `desempenho.db` desta requisição, abertas e fechadas na mesma thread."""
-    with closing(db.connect(settings.db_path)) as conn, closing(ddb.connect(settings.desempenho_db)) as dconn:
+def _bancos(settings: Settings, historico: Path) -> Iterator[tuple[sqlite3.Connection, sqlite3.Connection]]:
+    """Conexões de `rag.db` e do histórico desta requisição, abertas e fechadas na mesma thread."""
+    with closing(db.connect(settings.db_path)) as conn, closing(ddb.connect(historico)) as dconn:
         yield conn, dconn
+
+
+def _historico(settings: Settings, x_usuario: str | None) -> Path:
+    """Banco de histórico da requisição: um por visitante no modo público, o de sempre no uso local."""
+    if not settings.modo_publico:
+        return settings.desempenho_db
+    try:
+        usuario = str(uuid.UUID(x_usuario or ""))
+    except ValueError:
+        raise HTTPException(400, "Identificador de visitante ausente ou inválido. Recarregue a página.") from None
+    return settings.desempenho_db_do_visitante(usuario)
+
+
+class _Limite:
+    """Janela deslizante de 60 s por chave (IP). `por_minuto` 0 desliga."""
+
+    def __init__(self, por_minuto: int):
+        self.por_minuto = por_minuto
+        self._lock = threading.Lock()
+        self._vezes: dict[str, deque[float]] = {}
+
+    def permitir(self, chave: str) -> bool:
+        if self.por_minuto <= 0:
+            return True
+        agora = time.monotonic()
+        with self._lock:
+            fila = self._vezes.setdefault(chave, deque())
+            while fila and agora - fila[0] >= 60:
+                fila.popleft()
+            if len(fila) >= self.por_minuto:
+                return False
+            fila.append(agora)
+            return True
+
+
+def _sem_chave(texto: str, chave: str | None) -> str:
+    """Tira a chave do visitante de qualquer mensagem que volte para o navegador."""
+    return texto.replace(chave, "***") if chave else texto
 
 
 def _nome_tema(doc_id: int | None, temas: dict[int, tuple[str, str]]) -> str:
@@ -173,7 +222,8 @@ def _ou_none(valores: list | None) -> tuple | None:
 
 
 def create_app(settings: Settings, embedder_factory: Callable[[Settings], Embedder] | None = None,
-               llm_factory: Callable[[Settings], LLMClient] | None = None, aquecer: bool = False) -> FastAPI:
+               llm_factory: Callable[[Settings], LLMClient] | None = None, aquecer: bool = False,
+               llm_por_chave: Callable[[str, str, str], LLMClient] = cliente_por_chave) -> FastAPI:
     """`aquecer=True` (usado por `rag servir`) começa a carregar o embedder numa thread já na criação."""
     recursos = _Recursos(settings, embedder_factory or _embedder_padrao, llm_factory or build_llm)
     if aquecer:
@@ -187,7 +237,7 @@ def create_app(settings: Settings, embedder_factory: Callable[[Settings], Embedd
 
     @app.get("/api/filtros", response_model=schemas.Filtros)
     def filtros() -> dict:
-        with _bancos(settings) as (conn, _):
+        with closing(db.connect(settings.db_path)) as conn:
             elegiveis = [q for q in db.load_questions(conn) if elegivel(q)]
             temas = db.load_temas(conn)
         contagem: dict[int | None, int] = {}
@@ -203,11 +253,11 @@ def create_app(settings: Settings, embedder_factory: Callable[[Settings], Embedd
         }
 
     @app.post("/api/simulados", status_code=201, response_model=schemas.Simulado)
-    def criar_simulado(corpo: schemas.NovoSimulado) -> dict:
+    def criar_simulado(corpo: schemas.NovoSimulado, x_usuario: str | None = Header(None)) -> dict:
         f = Filtros(doc_ids=_ou_none(corpo.doc_ids), bancas=_ou_none(corpo.bancas),
                     origens=_ou_none(corpo.origens), quantidade=corpo.quantidade,
                     distribuicao_real=corpo.distribuicao_real, somente_revisao=corpo.somente_revisao)
-        with _bancos(settings) as (conn, dconn):
+        with _bancos(settings, _historico(settings, x_usuario)) as (conn, dconn):
             questoes = db.load_questions(conn)
             respondidas = {r.questao_id for r in ddb.listar_respostas(dconn)}
             em_revisao = [r.questao_id for r in ddb.revisao_listar(dconn)]
@@ -219,16 +269,16 @@ def create_app(settings: Settings, embedder_factory: Callable[[Settings], Embedd
             return _simulado(ddb.carregar_simulado(dconn, sid), conn, dconn)
 
     @app.get("/api/simulados/{simulado_id}", response_model=schemas.Simulado)
-    def ver_simulado(simulado_id: int) -> dict:
-        with _bancos(settings) as (conn, dconn):
+    def ver_simulado(simulado_id: int, x_usuario: str | None = Header(None)) -> dict:
+        with _bancos(settings, _historico(settings, x_usuario)) as (conn, dconn):
             sim = ddb.carregar_simulado(dconn, simulado_id)
             if sim is None:
                 raise HTTPException(404, "Simulado não encontrado.")
             return _simulado(sim, conn, dconn)
 
     @app.post("/api/respostas", response_model=schemas.Resultado)
-    def responder(corpo: schemas.NovaResposta) -> dict:
-        with _bancos(settings) as (conn, dconn):
+    def responder(corpo: schemas.NovaResposta, x_usuario: str | None = Header(None)) -> dict:
+        with _bancos(settings, _historico(settings, x_usuario)) as (conn, dconn):
             q = next((x for x in db.load_questions(conn) if x.id == corpo.questao_id), None)
             if q is None:
                 raise HTTPException(404, "Questão não encontrada.")
@@ -250,8 +300,8 @@ def create_app(settings: Settings, embedder_factory: Callable[[Settings], Embedd
         return _resultado(r, trechos)
 
     @app.get("/api/desempenho", response_model=schemas.Desempenho)
-    def desempenho() -> dict:
-        with _bancos(settings) as (conn, dconn):
+    def desempenho(x_usuario: str | None = Header(None)) -> dict:
+        with _bancos(settings, _historico(settings, x_usuario)) as (conn, dconn):
             d = calcular(ddb.listar_respostas(dconn), ddb.listar_simulados(dconn),
                          {q.id: q for q in db.load_questions(conn)}, db.load_temas(conn))
         tema = ("doc_id", "tema", "prioridade", "respondidas", "acertos")
@@ -267,28 +317,61 @@ def create_app(settings: Settings, embedder_factory: Callable[[Settings], Embedd
         }
 
     @app.get("/api/revisao", response_model=schemas.Revisao)
-    def revisao() -> dict:
-        with _bancos(settings) as (conn, dconn):
+    def revisao(x_usuario: str | None = Header(None)) -> dict:
+        with _bancos(settings, _historico(settings, x_usuario)) as (conn, dconn):
             temas = db.load_temas(conn)
             fila = questoes_em_revisao(dconn, {q.id: q for q in db.load_questions(conn)})
         return {"questoes": [{**_publica(q, temas), "acertos_seguidos": row.acertos_seguidos,
                               "ultima_tentativa": row.ultima_tentativa} for q, row in fila]}
 
+    limite = _Limite(settings.limite_perguntas_por_minuto)
+
+    def _modelos_padrao() -> dict[str, str | None]:
+        return {"groq": settings.groq_model or MODELOS_PADRAO["groq"],
+                "gemini": settings.gemini_model or MODELOS_PADRAO["gemini"]}
+
+    @app.get("/api/config", response_model=schemas.Config)
+    def config() -> dict:
+        return {"modo_publico": settings.modo_publico,
+                "provedores": [{"nome": n, "modelo_padrao": m} for n, m in _modelos_padrao().items()]}
+
+    def _llm_da_requisicao(provedor: str | None, chave: str | None, modelo: str | None) -> LLMClient:
+        if not chave:
+            if settings.modo_publico:
+                raise HTTPException(401, "Adicione a sua chave de API em Configurações para usar o chat.")
+            return recursos.llm()
+        provedor = (provedor or "groq").strip().lower()
+        if provedor not in BASE_URLS:
+            raise HTTPException(422, f"Provedor desconhecido: use {' ou '.join(BASE_URLS)}.")
+        modelo = (modelo or "").strip() or _modelos_padrao()[provedor]
+        if not modelo:
+            raise HTTPException(422, "Informe o modelo do provedor em Configurações.")
+        return llm_por_chave(provedor, chave.strip(), modelo)
+
     @app.post("/api/perguntar", response_model=schemas.RespostaPergunta)
-    def perguntar(corpo: schemas.NovaPergunta) -> dict:
+    def perguntar(request: Request, corpo: schemas.NovaPergunta,
+                  x_llm_provedor: str | None = Header(None), x_llm_chave: str | None = Header(None),
+                  x_llm_modelo: str | None = Header(None)) -> dict:
+        ip = request.client.host if request.client else "?"
+        if not limite.permitir(ip):
+            raise HTTPException(429, "Muitas perguntas em pouco tempo. Espere um minuto e tente de novo.")
         try:
             retriever = recursos.retriever()
         except RuntimeError as e:
             raise HTTPException(503, str(e)) from e
         try:
-            llm = recursos.llm()
+            llm = _llm_da_requisicao(x_llm_provedor, x_llm_chave, x_llm_modelo)
             with closing(db.connect(settings.db_path)) as conn:
                 resposta = answer_question(corpo.pergunta, retriever, llm, conn, k=settings.top_k,
                                            doc_ids=corpo.doc_ids or None, secoes=corpo.secoes or None)
         except LLMUnavailable as e:
-            raise HTTPException(503, str(e)) from e
+            raise HTTPException(503, _sem_chave(str(e), x_llm_chave)) from None
         except LLMError as e:
-            raise HTTPException(502, str(e)) from e
+            texto = str(e)
+            if x_llm_chave and ("AuthenticationError" in texto or "PermissionDeniedError" in texto):
+                raise HTTPException(502, "O provedor recusou a sua chave de API. Confira a chave e o provedor "
+                                         "em Configurações.") from None
+            raise HTTPException(502, _sem_chave(texto, x_llm_chave)) from None
         return {"texto": resposta.texto, "recusou": resposta.recusou, "sem_citacao": resposta.sem_citacao,
                 "citacoes": [{"n": c.n, "fonte": c.label(), "doc_id": c.doc_id, "tema": c.tema}
                              for c in resposta.citacoes]}

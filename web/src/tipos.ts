@@ -151,3 +151,8 @@ export interface RespostaPergunta {
   sem_citacao: boolean;
   citacoes: Citacao[];
 }
+
+export interface Config {
+  modo_publico: boolean;
+  provedores: { nome: "groq" | "gemini"; modelo_padrao: string | null }[];
+}

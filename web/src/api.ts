@@ -1,5 +1,7 @@
 // Único módulo que faz HTTP. O modo demo troca este objeto `api` por uma versão com localStorage.
+import { carregarChave, usuarioId } from "./preferencias";
 import type {
+  Config,
   Desempenho,
   Filtros,
   NovaPergunta,
@@ -36,10 +38,17 @@ async function detalheDoErro(resposta: Response): Promise<string> {
   return `Erro ${resposta.status}.`;
 }
 
-export async function chamar<T>(metodo: string, caminho: string, corpo?: unknown): Promise<T> {
-  const init: RequestInit = { method: metodo, headers: { Accept: "application/json" } };
+/** Toda chamada leva o identificador anônimo do navegador (no site público, separa o histórico). */
+export async function chamar<T>(
+  metodo: string,
+  caminho: string,
+  corpo?: unknown,
+  extras: Record<string, string> = {},
+): Promise<T> {
+  const headers: Record<string, string> = { Accept: "application/json", "X-Usuario": usuarioId(), ...extras };
+  const init: RequestInit = { method: metodo, headers };
   if (corpo !== undefined) {
-    init.headers = { Accept: "application/json", "Content-Type": "application/json" };
+    headers["Content-Type"] = "application/json";
     init.body = JSON.stringify(corpo);
   }
   let resposta: Response;
@@ -58,7 +67,14 @@ export async function chamar<T>(metodo: string, caminho: string, corpo?: unknown
   }
 }
 
+/** Chave do LLM salva neste navegador, enviada só nas perguntas; o servidor usa e descarta. */
+function cabecalhosDoLLM(): Record<string, string> {
+  const c = carregarChave();
+  return c ? { "X-LLM-Provedor": c.provedor, "X-LLM-Chave": c.chave, "X-LLM-Modelo": c.modelo } : {};
+}
+
 export const api = {
+  config: () => chamar<Config>("GET", "/api/config"),
   filtros: () => chamar<Filtros>("GET", "/api/filtros"),
   criarSimulado: (c: NovoSimulado) => chamar<Simulado>("POST", "/api/simulados", c),
   verSimulado: (id: number | string) =>
@@ -66,5 +82,5 @@ export const api = {
   responder: (r: NovaResposta) => chamar<Resultado>("POST", "/api/respostas", r),
   desempenho: () => chamar<Desempenho>("GET", "/api/desempenho"),
   revisao: () => chamar<Revisao>("GET", "/api/revisao"),
-  perguntar: (p: NovaPergunta) => chamar<RespostaPergunta>("POST", "/api/perguntar", p),
+  perguntar: (p: NovaPergunta) => chamar<RespostaPergunta>("POST", "/api/perguntar", p, cabecalhosDoLLM()),
 };

@@ -5,6 +5,7 @@ import { IconeLateral, IconeNova } from "./componentes/Icones";
 import { ConversasProvider } from "./conversas";
 import Chat from "./paginas/Chat";
 import ConfigurarSimulado from "./paginas/ConfigurarSimulado";
+import Configuracoes from "./paginas/Configuracoes";
 import Desempenho from "./paginas/Desempenho";
 import Revisao from "./paginas/Revisao";
 import Simulado from "./paginas/Simulado";
@@ -62,6 +63,7 @@ export default function App() {
               <Route path="/simulado/:id" element={<Pagina><Simulado /></Pagina>} />
               <Route path="/desempenho" element={<Pagina><Desempenho /></Pagina>} />
               <Route path="/revisao" element={<Pagina><Revisao /></Pagina>} />
+              <Route path="/configuracoes" element={<Pagina><Configuracoes /></Pagina>} />
               <Route path="*" element={<Navigate to="/" replace />} />
             </Routes>
           </main>

@@ -1,6 +1,6 @@
 import { Link, NavLink, useMatch, useNavigate } from "react-router";
 import { usarConversas } from "../conversas";
-import { IconeApagar, IconeDesempenho, IconeLateral, IconeNova, IconeRevisao, IconeSimulado } from "./Icones";
+import { IconeApagar, IconeChave, IconeDesempenho, IconeLateral, IconeNova, IconeRevisao, IconeSimulado } from "./Icones";
 
 const ESTUDO = [
   { para: "/simulado", texto: "Simulado", Icone: IconeSimulado },
@@ -92,7 +92,15 @@ export default function BarraLateral({ aoRecolher, aoNavegar }: Props) {
         )}
       </nav>
 
-      <p className="lateral-rodape">As conversas ficam salvas só neste navegador.</p>
+      <NavLink
+        to="/configuracoes"
+        className={({ isActive }) => (isActive ? "lateral-item ativo" : "lateral-item")}
+        onClick={aoNavegar}
+      >
+        <IconeChave />
+        Configurações
+      </NavLink>
+      <p className="lateral-rodape">As conversas e a sua chave ficam salvas só neste navegador.</p>
     </aside>
   );
 }

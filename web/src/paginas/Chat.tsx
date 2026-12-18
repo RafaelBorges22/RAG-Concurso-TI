@@ -5,7 +5,8 @@ import { IconeEnviar } from "../componentes/Icones";
 import TextoResposta from "../componentes/TextoResposta";
 import { usarConversas } from "../conversas";
 import type { Mensagem } from "../conversasEstado";
-import type { Filtros, RespostaPergunta } from "../tipos";
+import { carregarChave } from "../preferencias";
+import type { Config, Filtros, RespostaPergunta } from "../tipos";
 import { usarCarga } from "../usarCarga";
 
 const SUGESTOES = [
@@ -29,6 +30,10 @@ export default function Chat() {
   // Se os filtros falharem, o seletor de tema some e o resto continua funcionando.
   const filtros = usarCarga<Filtros>(() => api.filtros(), []);
   const temas = filtros.erro ? [] : (filtros.dados?.temas ?? []);
+
+  // No site público cada pessoa usa a própria chave: sem ela, o chat explica onde adicionar.
+  const config = usarCarga<Config>(() => api.config(), []);
+  const semChave = (config.dados?.modo_publico ?? false) && carregarChave() === null;
 
   // A caixa cresce com o texto, até um limite (depois rola).
   useLayoutEffect(() => {
@@ -57,7 +62,7 @@ export default function Chat() {
 
   function enviar() {
     const t = texto.trim();
-    if (!t || pendente) return;
+    if (!t || pendente || semChave) return;
     const novo = perguntar(conversa?.id ?? null, t, docId);
     setTexto("");
     if (!conversa) navegar(`/c/${novo}`);
@@ -82,6 +87,12 @@ export default function Chat() {
 
   const compositor = (
     <form className="compositor" onSubmit={aoEnviar}>
+      {semChave && (
+        <p className="aviso-chave">
+          Para usar o chat, adicione a sua chave gratuita do Groq ou do Gemini em{" "}
+          <Link to="/configuracoes">Configurações</Link>.
+        </p>
+      )}
       <div className="compositor-caixa">
         <textarea
           ref={caixa}
@@ -109,7 +120,7 @@ export default function Chat() {
             type="submit"
             className="enviar"
             aria-label="Enviar pergunta"
-            disabled={pendente || texto.trim() === ""}
+            disabled={pendente || semChave || texto.trim() === ""}
           >
             <IconeEnviar />
           </button>

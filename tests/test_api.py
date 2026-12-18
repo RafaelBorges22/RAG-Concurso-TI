@@ -447,3 +447,134 @@ def test_sem_aquecer_embedder_fica_sob_demanda(settings):
     create_app(settings, embedder_factory=lambda s: chamadas.append(s) or FakeEmbedder(),
                llm_factory=lambda s: FakeLLM([]))
     assert chamadas == []
+
+
+# --- Modo público: chave de cada visitante e histórico separado ---
+
+USUARIO_A = "1b4e28ba-2fa1-41d2-883f-0016d3cca427"
+USUARIO_B = "6fa459ea-ee8a-4ca4-894e-db77e160355e"
+CHAVE = "gsk_segredo_do_visitante_123"
+
+
+def _cliente_publico(settings, llm_por_chave=None, **extra) -> TestClient:
+    s = settings.model_copy(update={"modo_publico": True, **extra})
+    app = create_app(s, embedder_factory=lambda _s: FakeEmbedder(),
+                     llm_factory=lambda _s: FakeLLM(["nunca: a chave do servidor não é usada"]),
+                     llm_por_chave=llm_por_chave or (lambda p, c, m: FakeLLM(["Resposta [1]."])))
+    return TestClient(app)
+
+
+def _cabecalhos(usuario=USUARIO_A, chave=CHAVE, provedor="groq", modelo="modelo-x") -> dict:
+    h = {"X-Usuario": usuario}
+    if chave:
+        h |= {"X-LLM-Provedor": provedor, "X-LLM-Chave": chave, "X-LLM-Modelo": modelo}
+    return h
+
+
+def test_config_informa_o_modo_e_os_provedores(settings):
+    corpo = _cliente(settings).get("/api/config").json()
+    assert corpo["modo_publico"] is False
+    nomes = {p["nome"]: p["modelo_padrao"] for p in corpo["provedores"]}
+    assert nomes["groq"] == "openai/gpt-oss-120b" and "gemini" in nomes
+    assert _cliente_publico(settings).get("/api/config").json()["modo_publico"] is True
+
+
+def test_publico_usa_a_chave_do_visitante(settings, docs_dir, tmp_path):
+    _ingerir_doc01(settings, docs_dir, tmp_path)
+    recebidos = []
+
+    def fabrica(provedor, chave, modelo):
+        recebidos.append((provedor, chave, modelo))
+        return FakeLLM(["Resposta [1]."])
+
+    r = _cliente_publico(settings, fabrica).post("/api/perguntar", json={"pergunta": "O que é SQL?"},
+                                                headers=_cabecalhos())
+    assert r.status_code == 200, r.text
+    assert recebidos == [("groq", CHAVE, "modelo-x")]
+
+
+def test_publico_sem_chave_pede_configuracao(settings, docs_dir, tmp_path):
+    _ingerir_doc01(settings, docs_dir, tmp_path)
+    r = _cliente_publico(settings).post("/api/perguntar", json={"pergunta": "O que é SQL?"},
+                                        headers=_cabecalhos(chave=None))
+    assert r.status_code == 401
+    assert "Configurações" in r.json()["detail"]
+
+
+def test_modelo_vazio_usa_o_padrao_do_provedor(settings, docs_dir, tmp_path):
+    _ingerir_doc01(settings, docs_dir, tmp_path)
+    recebidos = []
+    cliente = _cliente_publico(settings, lambda p, c, m: recebidos.append(m) or FakeLLM(["Resposta [1]."]))
+    cliente.post("/api/perguntar", json={"pergunta": "O que é SQL?"}, headers=_cabecalhos(modelo=""))
+    assert recebidos == ["openai/gpt-oss-120b"]
+
+
+def test_provedor_desconhecido_devolve_422(settings, docs_dir, tmp_path):
+    _ingerir_doc01(settings, docs_dir, tmp_path)
+    r = _cliente_publico(settings).post("/api/perguntar", json={"pergunta": "O que é SQL?"},
+                                        headers=_cabecalhos(provedor="outro"))
+    assert r.status_code == 422
+
+
+def test_erro_do_provedor_nao_devolve_a_chave(settings, docs_dir, tmp_path):
+    _ingerir_doc01(settings, docs_dir, tmp_path)
+    erro = LLMError(f"groq: AuthenticationError: Invalid API Key {CHAVE}")
+    r = _cliente_publico(settings, lambda p, c, m: FakeLLM(erro)).post(
+        "/api/perguntar", json={"pergunta": "O que é SQL?"}, headers=_cabecalhos())
+    assert r.status_code == 502
+    assert CHAVE not in r.text and "recusou a sua chave" in r.json()["detail"]
+
+
+def test_outro_erro_do_provedor_tambem_esconde_a_chave(settings, docs_dir, tmp_path):
+    _ingerir_doc01(settings, docs_dir, tmp_path)
+    erro = LLMError(f"groq: RateLimitError: limite para {CHAVE}")
+    r = _cliente_publico(settings, lambda p, c, m: FakeLLM(erro)).post(
+        "/api/perguntar", json={"pergunta": "O que é SQL?"}, headers=_cabecalhos())
+    assert r.status_code == 502
+    assert CHAVE not in r.text and "***" in r.json()["detail"]
+
+
+def test_modo_local_aceita_chave_do_navegador(settings, docs_dir, tmp_path):
+    _ingerir_doc01(settings, docs_dir, tmp_path)
+    recebidos = []
+    app = create_app(settings, embedder_factory=lambda _s: FakeEmbedder(),
+                     llm_factory=lambda _s: FakeLLM(["do servidor"]),
+                     llm_por_chave=lambda p, c, m: recebidos.append(c) or FakeLLM(["Resposta [1]."]))
+    r = TestClient(app).post("/api/perguntar", json={"pergunta": "O que é SQL?"}, headers=_cabecalhos())
+    assert r.status_code == 200 and recebidos == [CHAVE]
+
+
+def test_publico_separa_o_historico_por_visitante(settings):
+    cliente = _cliente_publico(settings)
+    r = cliente.post("/api/respostas", json={"questao_id": "prv-p1-1", "alternativa": "B"},
+                     headers={"X-Usuario": USUARIO_A})
+    assert r.status_code == 200, r.text
+    a = cliente.get("/api/desempenho", headers={"X-Usuario": USUARIO_A}).json()
+    b = cliente.get("/api/desempenho", headers={"X-Usuario": USUARIO_B}).json()
+    assert a["respondidas"] == 1 and b["respondidas"] == 0
+    assert (settings.data_dir / "usuarios" / f"{USUARIO_A}.db").is_file()
+    assert not settings.desempenho_db.exists()
+
+
+@pytest.mark.parametrize("usuario", [None, "../../rag", "nao-e-uuid"])
+def test_publico_exige_visitante_valido(settings, usuario):
+    headers = {"X-Usuario": usuario} if usuario else {}
+    r = _cliente_publico(settings).get("/api/desempenho", headers=headers)
+    assert r.status_code == 400
+
+
+def test_modo_local_ignora_o_visitante(settings):
+    cliente = _cliente(settings)
+    cliente.post("/api/respostas", json={"questao_id": "prv-p1-1", "alternativa": "B"},
+                 headers={"X-Usuario": USUARIO_A})
+    assert cliente.get("/api/desempenho").json()["respondidas"] == 1
+    assert settings.desempenho_db.is_file()
+
+
+def test_limite_de_perguntas_por_minuto(settings, docs_dir, tmp_path):
+    _ingerir_doc01(settings, docs_dir, tmp_path)
+    cliente = _cliente_publico(settings, lambda p, c, m: FakeLLM(["Resposta [1]."] * 5),
+                               limite_perguntas_por_minuto=2)
+    codigos = [cliente.post("/api/perguntar", json={"pergunta": f"O que é SQL {i}?"},
+                            headers=_cabecalhos()).status_code for i in range(3)]
+    assert codigos == [200, 200, 429]

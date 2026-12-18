@@ -26,6 +26,9 @@ class Settings(BaseSettings):
     web_dir: Path = Path("web/dist")
     # Pasta do histórico de estudo; vazia = DATA_DIR. No Docker fica num volume, separada do índice da imagem.
     historico_dir: Path | None = None
+    # Site aberto: cada visitante usa a própria chave (enviada pelo navegador) e tem o próprio histórico.
+    modo_publico: bool = False
+    limite_perguntas_por_minuto: int = 0  # por IP; 0 = sem limite
 
     @field_validator("llm_providers", mode="before")
     @classmethod
@@ -47,6 +50,10 @@ class Settings(BaseSettings):
     @property
     def desempenho_db(self) -> Path:
         return (self.historico_dir or self.data_dir) / "desempenho.db"
+
+    def desempenho_db_do_visitante(self, usuario: str) -> Path:
+        """Banco de histórico de um visitante do modo público (`usuario` já validado como UUID)."""
+        return (self.historico_dir or self.data_dir) / "usuarios" / f"{usuario}.db"
 
     @property
     def index_dir(self) -> Path:

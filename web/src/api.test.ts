@@ -66,3 +66,39 @@ describe("chamar", () => {
     expect(init.body).toBe(JSON.stringify(corpo));
   });
 });
+
+describe("cabeçalhos", () => {
+  const fetchOriginal = globalThis.fetch;
+  let fetchFalso: ReturnType<typeof vi.fn>;
+
+  beforeEach(() => {
+    localStorage.clear();
+    fetchFalso = vi.fn().mockImplementation(() => Promise.resolve(resposta(200, {})));
+    globalThis.fetch = fetchFalso as unknown as typeof fetch;
+  });
+
+  afterEach(() => {
+    globalThis.fetch = fetchOriginal;
+  });
+
+  function cabecalhos(i = 0): Headers {
+    return new Headers((fetchFalso.mock.calls[i] as [string, RequestInit])[1].headers);
+  }
+
+  it("toda chamada leva o identificador do navegador", async () => {
+    await api.desempenho();
+    expect(cabecalhos().get("X-Usuario")).toMatch(/^[0-9a-f-]{36}$/i);
+  });
+
+  it("a chave do LLM vai só na pergunta", async () => {
+    localStorage.setItem(
+      "rag-concursos:llm:v1",
+      JSON.stringify({ provedor: "groq", chave: "gsk_x", modelo: "m" }),
+    );
+    await api.perguntar({ pergunta: "Oi?" });
+    await api.desempenho();
+    expect(cabecalhos(0).get("X-LLM-Chave")).toBe("gsk_x");
+    expect(cabecalhos(0).get("X-LLM-Provedor")).toBe("groq");
+    expect(cabecalhos(1).get("X-LLM-Chave")).toBeNull();
+  });
+});

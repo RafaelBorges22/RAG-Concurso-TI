@@ -159,3 +159,22 @@ describe("Chat", () => {
     expect(screen.getByRole("link", { name: "Começar uma nova conversa" })).toHaveAttribute("href", "/");
   });
 });
+
+describe("Chat no site público", () => {
+  it("sem chave, mostra onde adicionar e não deixa enviar", async () => {
+    localStorage.clear();
+    vi.spyOn(api, "filtros").mockRejectedValue(new Error("sem filtros"));
+    vi.spyOn(api, "config").mockResolvedValue({ modo_publico: true, provedores: [] });
+    const perguntar = vi.spyOn(api, "perguntar");
+    render(
+      <MemoryRouter>
+        <App />
+      </MemoryRouter>,
+    );
+    expect(await screen.findByText(/adicione a sua chave gratuita/)).toBeInTheDocument();
+    expect(screen.getAllByRole("link", { name: "Configurações" })).toHaveLength(2);
+    await userEvent.type(screen.getByLabelText("Sua pergunta"), "Oi?{Enter}");
+    expect(perguntar).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: "Enviar pergunta" })).toBeDisabled();
+  });
+});

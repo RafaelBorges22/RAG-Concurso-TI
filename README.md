@@ -252,6 +252,61 @@ aparecem depois que ela é respondida.
 
 Erros sempre vêm no formato `{"detail": "texto"}`.
 
+## Publicar na internet (cada pessoa com a própria chave)
+
+O sistema pode ficar num endereço aberto para qualquer pessoa. Nesse **modo público** o servidor não tem chave de
+API: cada visitante cola a própria chave gratuita em **Configurações**.
+
+```mermaid
+sequenceDiagram
+    actor V as Visitante
+    participant N as Navegador
+    participant S as Servidor (modo público)
+    participant L as Groq ou Gemini
+    V->>N: cola a chave em Configurações
+    N->>N: guarda a chave só neste navegador
+    V->>N: faz uma pergunta
+    N->>S: pergunta + chave (por HTTPS)
+    S->>L: usa a chave só nesta chamada
+    L-->>S: resposta
+    S-->>N: resposta com fontes (a chave não fica guardada)
+```
+
+Como funciona o modo público (`MODO_PUBLICO=true`):
+
+- **Chave:** vem do navegador a cada pergunta, é usada e descartada. Ela não é gravada nem aparece em mensagens de
+  erro. Sem chave, o chat mostra onde adicioná-la; Simulado, Desempenho e Revisão funcionam sem chave.
+- **Histórico:** cada navegador recebe um identificador anônimo e tem o próprio histórico de estudo. Limpar os dados
+  do navegador começa um histórico novo.
+- **Limite de uso:** `LIMITE_PERGUNTAS_POR_MINUTO` (o Space usa 10 por IP) evita que alguém sobrecarregue o servidor.
+
+### Passo a passo no Hugging Face Spaces (gratuito)
+
+```mermaid
+flowchart LR
+    G["push na main<br/>(GitHub)"] --> A["GitHub Actions<br/>monta a imagem"]
+    A --> R[("ghcr.io/rafaelborges22/<br/>rag-concurso-ti")]
+    R --> H["Space do Hugging Face<br/>(modo público)"]
+    H --> V["🌐 visitantes"]
+```
+
+1. **Imagem pública no GitHub.** A cada push na `main`, o workflow `.github/workflows/imagem.yml` publica a imagem em
+   `ghcr.io/rafaelborges22/rag-concurso-ti`. Depois da primeira execução, abra o pacote em
+   *GitHub → seu perfil → Packages → rag-concurso-ti → Package settings* e mude a visibilidade para **Public**
+   (o Hugging Face precisa baixar a imagem sem senha).
+2. **Crie o Space.** Em [huggingface.co/new-space](https://huggingface.co/new-space), escolha **Docker** →
+   *Blank* e o hardware gratuito (*CPU basic*).
+3. **Envie os dois arquivos de `deploy/huggingface/`** (`Dockerfile` e `README.md`) para o repositório do Space,
+   pela página do Space (*Files → Add file → Upload files*) ou com git.
+4. Aguarde o build e abra o endereço do Space. Pronto: quem acessar só precisa colar a própria chave em
+   Configurações.
+
+Limites do plano gratuito do Spaces:
+
+- O Space "dorme" depois de um tempo sem visitas; a primeira visita depois disso demora alguns minutos.
+- O disco é temporário: o histórico de estudo dos visitantes some quando o Space reinicia. As conversas do chat
+  ficam no navegador e não são afetadas.
+
 ## Para quem vai mexer no código
 
 ### Testes
@@ -289,6 +344,8 @@ src/rag_concursos/
   cli.py                    todos os comandos "rag ..."
 provas.yaml                 configuração das provas reais
 Dockerfile                  imagem pronta para rodar (docker-compose.yml sobe com o .env)
+deploy/huggingface/         arquivos do Space do Hugging Face (modo público)
+.github/workflows/          publicação da imagem no GitHub Container Registry
 web/                        interface web (React + Vite + TypeScript)
 docs/                       explicação didática, avaliação, planos de implementação
 ```

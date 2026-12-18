@@ -158,3 +158,13 @@ class RespostaPergunta(BaseModel):
     recusou: bool
     sem_citacao: bool
     citacoes: list[Citacao]
+
+
+class Provedor(BaseModel):
+    nome: str
+    modelo_padrao: str | None
+
+
+class Config(BaseModel):
+    modo_publico: bool
+    provedores: list[Provedor]

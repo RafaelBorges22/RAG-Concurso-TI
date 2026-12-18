@@ -12,6 +12,10 @@ BASE_URLS: dict[str, str] = {
 }
 
 
+# Modelo usado quando o visitante não informa um (Gemini: só se GEMINI_MODEL estiver definido).
+MODELOS_PADRAO: dict[str, str | None] = {"groq": "openai/gpt-oss-120b", "gemini": None}
+
+
 class LLMError(Exception):
     """Falha de um provedor (cota, rede, chave inválida...)."""
 
@@ -80,3 +84,8 @@ def build_llm(settings: Settings) -> FallbackClient:
             "(ou GROQ_API_KEY e GROQ_MODEL) no arquivo .env."
         )
     return FallbackClient(clients)
+
+
+def cliente_por_chave(provedor: str, chave: str, modelo: str) -> LLMClient:
+    """Cliente com a chave de um visitante, usado só na requisição dele (nada fica guardado)."""
+    return OpenAICompatClient(provedor, BASE_URLS[provedor], chave, modelo)

@@ -1,0 +1,7 @@
+# Propõe atualizações das ações do GitHub Actions (fixadas por SHA no workflow).
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
