@@ -22,11 +22,11 @@ jobs:
       TOKEN_HF: ${{ secrets.HF_TOKEN }}
       HF_SPACE: ${{ vars.HF_SPACE }}
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Baixar as contribuições aprovadas
         if: env.TOKEN_CONTRIB != '' && vars.CONTRIBUICOES_REPO != ''
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: ${{ vars.CONTRIBUICOES_REPO }}
           token: ${{ env.TOKEN_CONTRIB }}
