@@ -4,10 +4,10 @@ Assistente de estudo para concursos de TI (Analista — Desenvolvimento de Siste
 (Retrieval-Augmented Generation) sobre 25 PDFs de material próprio. Ele responde perguntas **somente** com base no
 material e cita a fonte de cada afirmação (`DOC 08, p. 12, Teoria essencial`).
 
-> Status: **Planos 1 a 3 concluídos**: ingestão, busca híbrida e perguntas com citações via linha de comando;
+> Status: **Planos 1 a 4 concluídos**: ingestão, busca híbrida e perguntas com citações via linha de comando;
 > importação das provas reais, classificação por tema e avaliação do RAG; simulados, desempenho e revisão de erros
-> (pelo terminal e por uma API local).
-> Próximas etapas: interface web, questões geradas por IA e demo online.
+> (pelo terminal e por uma API local); interface web em React servida pelo `rag servir`.
+> Próximas etapas: questões geradas por IA e demo online.
 
 ## Como funciona
 
@@ -79,7 +79,7 @@ uv run rag simulado --doc 1 --banca FGV         # filtros repetíveis: --doc, --
 uv run rag simulado --distribuicao-real         # segue a proporção de temas das provas reais
 uv run rag simulado --revisao                   # só questões erradas que ainda estão na revisão
 uv run rag desempenho                           # acerto por tema e banca, foco sugerido, questões em revisão
-uv run rag servir                               # API local em http://127.0.0.1:8000 (--host, --port)
+uv run rag servir                               # API e interface web em http://127.0.0.1:8000 (--host, --port)
 ```
 
 Uma questão errada entra na lista de revisão e sai depois de 2 acertos seguidos. O foco sugerido cruza o acerto
@@ -103,7 +103,26 @@ Erros vêm como `{"detail": "texto"}` (inclusive os 422 de validação).
 Depois de rodar `rag ingest`, reinicie o `rag servir`: o índice de busca é carregado uma única vez. A primeira resposta
 depois de subir o servidor pode demorar, porque o modelo de embeddings é carregado nesse momento.
 
-A interface web que consome essa API é um plano posterior.
+## Interface web
+
+Uma SPA em React (Vite + TypeScript), em `web/`, com as telas Perguntar, Simulado, Desempenho e Revisão. O próprio
+`rag servir` entrega a interface junto com a API, num único processo. Requer **Node ≥ 20** só para compilar.
+
+```bash
+cd web && npm install && npm run build          # uma vez, e de novo sempre que mudar o front-end
+cd .. && uv run rag servir                      # imprime "Interface web: http://127.0.0.1:8000/"; abra essa URL
+```
+
+Sem o build (`web/dist/`), o `rag servir` avisa e sobe só a API; a página inicial responde 503 explicando como
+compilar. Para outra pasta de build, defina `WEB_DIR`.
+
+Desenvolvimento do front-end (com o `rag servir` rodando em outro terminal):
+
+```bash
+cd web
+npm run dev                                     # Vite com recarga automática; /api vai por proxy para 127.0.0.1:8000
+npm test                                        # testes do front-end (Vitest + Testing Library)
+```
 
 ## Avaliação
 
@@ -165,9 +184,10 @@ src/rag_concursos/
   avaliacao.py           recuperação@k e acerto com/sem RAG; relatório em Markdown
   estudo/                simulados: seleção das questões, respostas e revisão, desempenho (lógica pura)
   storage/desempenho_db.py  histórico de estudo em data/desempenho.db
-  api/                   API local (FastAPI) usada por `rag servir`
+  api/                   API local (FastAPI) usada por `rag servir`; também serve web/dist
   cli.py                 comandos ingest / buscar / perguntar / importar-provas / classificar / avaliar /
                          simulado / desempenho / servir
 provas.yaml              provas reais: arquivos, banca, marcadores e formato de cada prova
+web/                     interface web (React + Vite + TypeScript): src/paginas, src/componentes, src/api.ts
 docs/superpowers/        design e planos de implementação
 ```

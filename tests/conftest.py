@@ -91,3 +91,35 @@ def questao(id="q1", origem="prova", doc_id=1, banca="FGV", status="ok", gabarit
         enunciado=f"Enunciado sintético {id}", alternativas=alternativas,
         gabarito=gabarito, comentario=comentario, status=status, trechos_fonte=[],
     )
+
+
+def _semear(settings) -> None:
+    """Banco sintético da API: 3 temas, uma questão de material e seis de prova (várias inelegíveis)."""
+    from rag_concursos.material.models import DocMeta
+    from rag_concursos.storage import db
+
+    conn = db.connect(settings.db_path)
+    db.replace_document(conn, DocMeta(1, "Banco de dados", "A", None, "DOC 01.pdf"), "h1", [],
+                        [questao("mat-01-1", origem="material", doc_id=1, banca=None, gabarito="C",
+                                 comentario="Comentário sintético")])
+    db.replace_document(conn, DocMeta(2, "Redes", "M", None, "DOC 02.pdf"), "h2", [], [])
+    db.replace_document(conn, DocMeta(3, "Segurança", "B", None, "DOC 03.pdf"), "h3", [], [])
+    db.replace_prova_questions(conn, "p1", [
+        questao("prv-p1-1", doc_id=1, banca="FGV"),
+        questao("prv-p1-2", doc_id=2, banca="CESPE", status="preliminar", gabarito="B",
+                comentario="Comentário da preliminar"),
+        questao("prv-p1-3", doc_id=None, banca="FGV"),
+        questao("prv-p1-4", doc_id=1, banca="VUNESP", status="anulada"),
+        questao("prv-p1-5", doc_id=2, banca="FGV", status="incompleta", gabarito=None),
+        questao("prv-p1-6", doc_id=3, banca="CESGRANRIO", gabarito=None),
+    ])
+    conn.close()
+
+
+@pytest.fixture
+def settings(tmp_path):
+    from rag_concursos.config import Settings
+
+    s = Settings(data_dir=tmp_path / "data")
+    _semear(s)
+    return s

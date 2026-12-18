@@ -1,0 +1,631 @@
+/* Estilo global: uma coluna central, fontes do sistema (nada externo: a página funciona offline). */
+
+:root {
+  --texto: #1d2733;
+  --texto-suave: #55616e;
+  --fundo: #f6f7f9;
+  --superficie: #ffffff;
+  --borda: #d5dbe2;
+  --primaria: #1f4e79;
+  --primaria-clara: #e3edf7;
+  --erro: #9b1c1c;
+  --erro-fundo: #fdecec;
+  --aviso: #7a4b00;
+  --aviso-fundo: #fff4dc;
+  --ok: #1d6b38;
+  --ok-fundo: #e5f4ea;
+  --raio: 8px;
+  --toque: 44px;
+
+  color: var(--texto);
+  background: var(--fundo);
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  font-size: 16px;
+  line-height: 1.5;
+  -webkit-text-size-adjust: 100%;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  min-width: 320px;
+}
+
+h1 {
+  font-size: 1.6rem;
+  line-height: 1.25;
+  margin: 0 0 1rem;
+}
+
+h2 {
+  font-size: 1.2rem;
+  margin: 1.5rem 0 0.75rem;
+}
+
+a {
+  color: var(--primaria);
+}
+
+:focus-visible {
+  outline: 3px solid var(--primaria);
+  outline-offset: 2px;
+}
+
+/* --- Layout --- */
+
+.topo {
+  background: var(--superficie);
+  border-bottom: 1px solid var(--borda);
+}
+
+.topo,
+.conteudo {
+  padding-inline: 1rem;
+}
+
+.topo > *,
+.conteudo {
+  max-width: 48rem;
+  margin-inline: auto;
+}
+
+.marca {
+  margin-block: 0;
+  padding-top: 0.5rem;
+  font-weight: 700;
+  color: var(--primaria);
+}
+
+.nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+  padding-block: 0.25rem 0.5rem;
+}
+
+.nav a {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--toque);
+  padding-inline: 0.85rem;
+  border-radius: var(--raio);
+  text-decoration: none;
+  color: var(--texto);
+}
+
+.nav a:hover {
+  background: var(--fundo);
+}
+
+.nav a.ativo {
+  background: var(--primaria-clara);
+  color: var(--primaria);
+  font-weight: 600;
+}
+
+.conteudo {
+  padding-block: 1.5rem 3rem;
+}
+
+/* --- Controles: área de toque mínima de 44 px --- */
+
+button,
+input,
+select,
+textarea {
+  font: inherit;
+  color: inherit;
+}
+
+button,
+input[type="submit"],
+select {
+  min-height: var(--toque);
+}
+
+input[type="checkbox"],
+input[type="radio"] {
+  width: 1.25rem;
+  height: 1.25rem;
+}
+
+label:has(> input[type="checkbox"]),
+label:has(> input[type="radio"]) {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-height: var(--toque);
+}
+
+button {
+  padding: 0.5rem 1rem;
+  border: 1px solid var(--primaria);
+  border-radius: var(--raio);
+  background: var(--primaria);
+  color: #fff;
+  cursor: pointer;
+}
+
+button:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+textarea,
+input[type="text"],
+input[type="number"],
+select {
+  width: 100%;
+  padding: 0.6rem 0.75rem;
+  border: 1px solid var(--borda);
+  border-radius: var(--raio);
+  background: var(--superficie);
+}
+
+/* --- Mensagens --- */
+
+.erro,
+.aviso {
+  padding: 0.75rem 1rem;
+  border-radius: var(--raio);
+  border-left: 4px solid;
+  margin-block: 1rem;
+}
+
+.erro {
+  background: var(--erro-fundo);
+  border-color: var(--erro);
+  color: var(--erro);
+}
+
+.aviso {
+  background: var(--aviso-fundo);
+  border-color: var(--aviso);
+  color: var(--aviso);
+}
+
+.erro p,
+.aviso p {
+  margin: 0;
+}
+
+.erro button {
+  margin-top: 0.5rem;
+  background: var(--superficie);
+  color: var(--erro);
+  border-color: var(--erro);
+}
+
+.carregando {
+  color: var(--texto-suave);
+}
+
+/* --- Selos de origem e de status --- */
+
+.selo {
+  display: inline-block;
+  padding: 0.1rem 0.55rem;
+  border-radius: 999px;
+  border: 1px solid var(--borda);
+  background: var(--superficie);
+  font-size: 0.8rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.selo-prova {
+  background: var(--primaria-clara);
+  border-color: var(--primaria);
+  color: var(--primaria);
+}
+
+.selo-material {
+  background: var(--ok-fundo);
+  border-color: var(--ok);
+  color: var(--ok);
+}
+
+.selo-ia {
+  background: var(--aviso-fundo);
+  border-color: var(--aviso);
+  color: var(--aviso);
+}
+
+.selo-preliminar,
+.selo-incompleta {
+  background: var(--aviso-fundo);
+  border-color: var(--aviso);
+  color: var(--aviso);
+}
+
+.selo-anulada {
+  background: var(--erro-fundo);
+  border-color: var(--erro);
+  color: var(--erro);
+}
+
+.selo-info {
+  color: var(--texto-suave);
+  font-weight: 400;
+}
+
+.selos {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  margin: 0 0 0.75rem;
+}
+
+/* --- Perguntar --- */
+
+.form-pergunta {
+  display: grid;
+  gap: 0.5rem;
+}
+
+.form-pergunta label {
+  font-weight: 600;
+}
+
+.form-pergunta button {
+  justify-self: start;
+  margin-top: 0.5rem;
+}
+
+.resposta-texto {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  background: var(--superficie);
+  border: 1px solid var(--borda);
+  border-radius: var(--raio);
+  padding: 1rem;
+}
+
+.resposta-texto sup a {
+  padding: 0 0.15rem;
+  font-weight: 600;
+}
+
+.fontes li {
+  margin-bottom: 0.4rem;
+  overflow-wrap: anywhere;
+}
+
+.fontes li:target {
+  background: var(--primaria-clara);
+}
+
+.fonte-tema {
+  color: var(--texto-suave);
+}
+
+/* --- Configurar simulado --- */
+
+.form-simulado {
+  display: grid;
+  gap: 0.5rem;
+}
+
+.form-simulado fieldset {
+  border: 1px solid var(--borda);
+  border-radius: var(--raio);
+  background: var(--superficie);
+  padding: 0.5rem 1rem 0.75rem;
+  margin: 0 0 0.5rem;
+  display: grid;
+}
+
+.form-simulado legend,
+.form-simulado .rotulo {
+  font-weight: 600;
+}
+
+.form-simulado input[type="number"] {
+  max-width: 8rem;
+}
+
+.form-simulado button[type="submit"] {
+  justify-self: start;
+  margin-top: 0.5rem;
+}
+
+.opcao.vazia {
+  color: var(--texto-suave);
+}
+
+.prioridade {
+  font-weight: 700;
+  color: var(--primaria);
+}
+
+.contagem,
+.dica {
+  color: var(--texto-suave);
+  font-size: 0.9rem;
+}
+
+.dica {
+  margin: 0.25rem 0;
+}
+
+button.secundario,
+button.link {
+  background: var(--superficie);
+  color: var(--primaria);
+}
+
+button.link {
+  border: none;
+  padding-inline: 0;
+  text-decoration: underline;
+}
+
+/* --- Simulado --- */
+
+.simulado-topo h1 {
+  margin-bottom: 0.5rem;
+}
+
+.progresso {
+  width: 100%;
+  height: 0.6rem;
+  accent-color: var(--primaria);
+}
+
+.questao {
+  margin-top: 1rem;
+  background: var(--superficie);
+  border: 1px solid var(--borda);
+  border-radius: var(--raio);
+  padding: 1rem;
+}
+
+.questao-tema {
+  margin: 0 0 0.5rem;
+  color: var(--texto-suave);
+  font-size: 0.9rem;
+}
+
+.enunciado,
+.comentario,
+.trecho-texto,
+.item-enunciado {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.alternativas {
+  list-style: none;
+  padding: 0;
+  margin: 1rem 0 0;
+  display: grid;
+  gap: 0.5rem;
+}
+
+.alternativa {
+  width: 100%;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.5rem;
+  text-align: left;
+  background: var(--superficie);
+  color: var(--texto);
+  border-color: var(--borda);
+}
+
+.alternativa:not(:disabled):hover {
+  background: var(--primaria-clara);
+  border-color: var(--primaria);
+}
+
+.alternativa:disabled {
+  opacity: 1;
+}
+
+.alternativas button:disabled:not(.escolhida):not(.certa) {
+  opacity: 0.7;
+}
+
+.alternativa .letra {
+  font-weight: 700;
+  min-width: 1.25rem;
+}
+
+.alternativa-texto {
+  flex: 1 1 12rem;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.alternativa.certa {
+  background: var(--ok-fundo);
+  border-color: var(--ok);
+  border-width: 2px;
+}
+
+.alternativa.errada {
+  background: var(--erro-fundo);
+  border-color: var(--erro);
+  border-width: 2px;
+}
+
+.marcador {
+  font-size: 0.8rem;
+  font-weight: 600;
+}
+
+.explicacao {
+  margin-top: 1rem;
+}
+
+.veredito {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  padding: 0.5rem 0.75rem;
+  border-radius: var(--raio);
+}
+
+.veredito.acertou {
+  background: var(--ok-fundo);
+  color: var(--ok);
+}
+
+.veredito.errou {
+  background: var(--erro-fundo);
+  color: var(--erro);
+}
+
+.trechos h3 {
+  font-size: 1rem;
+  margin: 1rem 0 0.5rem;
+}
+
+details {
+  border: 1px solid var(--borda);
+  border-radius: var(--raio);
+  padding: 0.25rem 0.75rem;
+  margin-bottom: 0.5rem;
+  background: var(--superficie);
+}
+
+summary {
+  cursor: pointer;
+  min-height: var(--toque);
+  display: flex;
+  align-items: center;
+  overflow-wrap: anywhere;
+}
+
+.revisao-nota {
+  color: var(--aviso);
+  font-weight: 600;
+}
+
+.navegacao {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.5rem;
+  margin-top: 1rem;
+}
+
+/* --- Resultado --- */
+
+.placar {
+  font-size: 1.15rem;
+}
+
+.lista-resultado {
+  padding-left: 1.25rem;
+}
+
+.item-resultado {
+  margin-bottom: 1rem;
+  padding: 0.5rem 0.75rem;
+  border-left: 4px solid var(--borda);
+  background: var(--superficie);
+}
+
+.item-resultado.acertou {
+  border-left-color: var(--ok);
+}
+
+.item-resultado.errou {
+  border-left-color: var(--erro);
+}
+
+.item-resultado p {
+  margin: 0.25rem 0;
+}
+
+.acoes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1rem;
+}
+
+/* --- Desempenho e revisão --- */
+
+.total {
+  font-size: 1.2rem;
+  font-weight: 600;
+}
+
+.tabela-rolagem {
+  overflow-x: auto;
+  background: var(--superficie);
+  border: 1px solid var(--borda);
+  border-radius: var(--raio);
+}
+
+.tabela-rolagem table {
+  width: 100%;
+  border-collapse: collapse;
+  min-width: 28rem;
+}
+
+.tabela-rolagem th,
+.tabela-rolagem td {
+  padding: 0.5rem 0.75rem;
+  text-align: left;
+  border-bottom: 1px solid var(--borda);
+}
+
+.taxa {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.barra {
+  flex: 0 0 6rem;
+  height: 0.6rem;
+  background: var(--primaria-clara);
+  border-radius: 999px;
+  overflow: hidden;
+}
+
+.barra-preenchida {
+  display: block;
+  height: 100%;
+  background: var(--primaria);
+}
+
+.lista-simples,
+.lista-foco,
+.lista-revisao {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.lista-simples li {
+  padding: 0.4rem 0;
+  border-bottom: 1px solid var(--borda);
+}
+
+.lista-foco li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.5rem 0;
+  border-bottom: 1px solid var(--borda);
+}
+
+.item-revisao {
+  background: var(--superficie);
+  border: 1px solid var(--borda);
+  border-radius: var(--raio);
+  padding: 0.75rem 1rem;
+  margin-top: 0.75rem;
+}
+
+.lista-revisao {
+  margin-top: 1rem;
+}

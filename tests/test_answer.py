@@ -55,3 +55,10 @@ def test_citacao_no_formato_gpt_oss_vira_colchete(retriever_doc01, fake_llm_cls)
     a = answer_question("union all", retriever_doc01, llm, db.connect(":memory:"))
     assert [c.n for c in a.citacoes] == [1] and not a.sem_citacao
     assert a.texto == "UNION remove duplicatas [1] e UNION ALL não [1] [9]."
+
+
+def test_citacao_gpt_oss_sem_adaga_vira_colchete(retriever_doc01, fake_llm_cls):
+    llm = fake_llm_cls(["UNION remove duplicatas【1】 e UNION ALL não【2】."])
+    a = answer_question("union all", retriever_doc01, llm, db.connect(":memory:"))
+    assert a.texto == "UNION remove duplicatas [1] e UNION ALL não [2]."
+    assert [c.n for c in a.citacoes] == [1, 2] and not a.sem_citacao

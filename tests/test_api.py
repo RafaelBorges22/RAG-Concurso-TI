@@ -20,25 +20,6 @@ CAMPOS_PUBLICOS = {"id", "origem", "status", "banca", "orgao", "ano", "doc_id", 
                    "enunciado", "alternativas"}
 
 
-def _semear(settings: Settings) -> None:
-    conn = db.connect(settings.db_path)
-    db.replace_document(conn, DocMeta(1, "Banco de dados", "A", None, "DOC 01.pdf"), "h1", [],
-                        [questao("mat-01-1", origem="material", doc_id=1, banca=None, gabarito="C",
-                                 comentario="Comentário sintético")])
-    db.replace_document(conn, DocMeta(2, "Redes", "M", None, "DOC 02.pdf"), "h2", [], [])
-    db.replace_document(conn, DocMeta(3, "Segurança", "B", None, "DOC 03.pdf"), "h3", [], [])
-    db.replace_prova_questions(conn, "p1", [
-        questao("prv-p1-1", doc_id=1, banca="FGV"),
-        questao("prv-p1-2", doc_id=2, banca="CESPE", status="preliminar", gabarito="B",
-                comentario="Comentário da preliminar"),
-        questao("prv-p1-3", doc_id=None, banca="FGV"),
-        questao("prv-p1-4", doc_id=1, banca="VUNESP", status="anulada"),
-        questao("prv-p1-5", doc_id=2, banca="FGV", status="incompleta", gabarito=None),
-        questao("prv-p1-6", doc_id=3, banca="CESGRANRIO", gabarito=None),
-    ])
-    conn.close()
-
-
 def _ingerir_doc01(settings: Settings, docs_dir, tmp_path) -> None:
     from rag_concursos.ingest import ingest_documents
 
@@ -48,13 +29,6 @@ def _ingerir_doc01(settings: Settings, docs_dir, tmp_path) -> None:
     conn = db.connect(settings.db_path)
     ingest_documents(d, conn, FakeEmbedder(), settings.index_dir)
     conn.close()
-
-
-@pytest.fixture
-def settings(tmp_path) -> Settings:
-    s = Settings(data_dir=tmp_path / "data")
-    _semear(s)
-    return s
 
 
 def _cliente(settings: Settings, llm=None) -> TestClient:
@@ -453,3 +427,23 @@ def test_perguntar_sem_indice_devolve_503(settings):
     assert r.status_code == 503
     assert "Índice" in r.json()["detail"]
     assert llm.chamadas == []
+
+
+def test_aquecer_carrega_embedder_sem_requisicao(settings):
+    import threading
+
+    carregou = threading.Event()
+
+    def fabrica(_s):
+        carregou.set()
+        return FakeEmbedder()
+
+    create_app(settings, embedder_factory=fabrica, llm_factory=lambda s: FakeLLM([]), aquecer=True)
+    assert carregou.wait(timeout=5)
+
+
+def test_sem_aquecer_embedder_fica_sob_demanda(settings):
+    chamadas = []
+    create_app(settings, embedder_factory=lambda s: chamadas.append(s) or FakeEmbedder(),
+               llm_factory=lambda s: FakeLLM([]))
+    assert chamadas == []

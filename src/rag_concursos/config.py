@@ -23,6 +23,7 @@ class Settings(BaseSettings):
     groq_api_key: str | None = None
     groq_model: str | None = None
     top_k: int = 5
+    web_dir: Path = Path("web/dist")
 
     @field_validator("llm_providers", mode="before")
     @classmethod

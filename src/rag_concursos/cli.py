@@ -328,9 +328,15 @@ def desempenho() -> None:
 @app.command()
 def servir(host: Annotated[str, typer.Option(help="Endereço de escuta.")] = "127.0.0.1",
            port: Annotated[int, typer.Option(help="Porta.")] = 8000) -> None:
-    """Sobe a API local (FastAPI)."""
+    """Sobe a API local (FastAPI) e a interface web."""
     import uvicorn
 
     from rag_concursos.api.app import create_app
 
-    uvicorn.run(create_app(Settings()), host=host, port=port)
+    settings = Settings()
+    if (settings.web_dir / "index.html").is_file():
+        typer.echo(f"Interface web: http://{host}:{port}/")
+    else:
+        typer.echo(f"Aviso: interface web não compilada ({settings.web_dir}). "
+                   "Rode `cd web && npm install && npm run build`; a API sobe mesmo assim.")
+    uvicorn.run(create_app(settings, aquecer=True), host=host, port=port)

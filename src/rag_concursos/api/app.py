@@ -9,10 +9,12 @@ import sqlite3
 import threading
 from collections.abc import Callable, Iterator
 from contextlib import closing, contextmanager
+from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
+from fastapi.staticfiles import StaticFiles
 
 from rag_concursos.answer import answer_question
 from rag_concursos.api import schemas
@@ -73,6 +75,19 @@ class _Recursos:
             return self.retriever()
         except RuntimeError:
             return None
+
+    def aquecer(self) -> None:
+        """Carrega embedder e retriever em segundo plano; a 1ª resposta não espera o modelo (~70 s).
+
+        `_lock_retriever` impede carga dupla se uma requisição chegar antes. Falha só vai para o log.
+        """
+        def _carregar() -> None:
+            try:
+                self.retriever_ou_none()
+            except Exception as e:
+                log.warning("Aquecimento do embedder falhou: %s: %s", type(e).__name__, e)
+
+        threading.Thread(target=_carregar, name="aquecer-embedder", daemon=True).start()
 
     def llm(self) -> LLMClient:
         """Levanta `LLMUnavailable` se nenhum provedor estiver configurado."""
@@ -158,8 +173,11 @@ def _ou_none(valores: list | None) -> tuple | None:
 
 
 def create_app(settings: Settings, embedder_factory: Callable[[Settings], Embedder] | None = None,
-               llm_factory: Callable[[Settings], LLMClient] | None = None) -> FastAPI:
+               llm_factory: Callable[[Settings], LLMClient] | None = None, aquecer: bool = False) -> FastAPI:
+    """`aquecer=True` (usado por `rag servir`) começa a carregar o embedder numa thread já na criação."""
     recursos = _Recursos(settings, embedder_factory or _embedder_padrao, llm_factory or build_llm)
+    if aquecer:
+        recursos.aquecer()
     app = FastAPI(title="RAG Concursos — estudo")
     app.state.recursos = recursos
 
@@ -275,4 +293,40 @@ def create_app(settings: Settings, embedder_factory: Callable[[Settings], Embedd
                 "citacoes": [{"n": c.n, "fonte": c.label(), "doc_id": c.doc_id, "tema": c.tema}
                              for c in resposta.citacoes]}
 
+    _servir_spa(app, settings.web_dir)
     return app
+
+
+class _Estaticos(StaticFiles):
+    """`StaticFiles` que, sem a pasta (interface não compilada), responde 404 em vez de 500."""
+
+    async def check_config(self) -> None:
+        if self.directory is not None and Path(self.directory).is_dir():
+            await super().check_config()
+
+
+def _servir_spa(app: FastAPI, web_dir: Path) -> None:
+    """`/assets` estático e fallback de SPA; registrado depois das rotas da API para não encobri-las.
+
+    `/api/...` inexistente continua 404 JSON (não vira `index.html`). Sem build, a raiz responde 503.
+    """
+    app.mount("/assets", _Estaticos(directory=web_dir / "assets", check_dir=False), name="assets")
+
+    def _api_inexistente() -> JSONResponse:
+        return JSONResponse(status_code=404, content={"detail": "Rota não encontrada."})
+
+    # Qualquer método: sem isto um POST em `/api/x` casaria só o caminho do fallback (GET) e daria 405.
+    @app.api_route("/api/{_resto:path}", methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
+                   include_in_schema=False)
+    def api_inexistente(_resto: str) -> JSONResponse:
+        return _api_inexistente()
+
+    @app.get("/{caminho:path}", include_in_schema=False)
+    def spa(caminho: str):
+        if caminho == "api" or caminho.startswith("api/"):
+            return _api_inexistente()
+        index = web_dir / "index.html"
+        if index.is_file():
+            return FileResponse(index)
+        return PlainTextResponse(
+            "Interface web não compilada. Rode `npm install` e `npm run build` em web/.", status_code=503)

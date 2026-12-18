@@ -401,11 +401,49 @@ def test_servir_chama_uvicorn_em_localhost(ambiente, monkeypatch):
     import uvicorn
 
     app_falso = object()
-    modulo = types.SimpleNamespace(create_app=lambda settings: app_falso)
+    criacoes = []
+    modulo = types.SimpleNamespace(create_app=lambda settings, **kw: criacoes.append(kw) or app_falso)
     monkeypatch.setitem(sys.modules, "rag_concursos.api.app", modulo)
     chamadas = []
     monkeypatch.setattr(uvicorn, "run", lambda app, **kw: chamadas.append((app, kw)))
     assert runner.invoke(cli.app, ["servir"]).exit_code == 0
+    assert criacoes == [{"aquecer": True}]  # carrega o embedder ao subir, não na 1ª resposta
     assert chamadas == [(app_falso, {"host": "127.0.0.1", "port": 8000})]
     assert runner.invoke(cli.app, ["servir", "--host", "0.0.0.0", "--port", "9000"]).exit_code == 0
     assert chamadas[1] == (app_falso, {"host": "0.0.0.0", "port": 9000})
+
+
+def _servir_falso(monkeypatch):
+    import sys
+    import types
+
+    import uvicorn
+
+    modulo = types.SimpleNamespace(create_app=lambda settings, **kw: object())
+    monkeypatch.setitem(sys.modules, "rag_concursos.api.app", modulo)
+    chamadas = []
+    monkeypatch.setattr(uvicorn, "run", lambda app, **kw: chamadas.append(kw))
+    return chamadas
+
+
+def test_servir_mostra_url(ambiente, monkeypatch):
+    web = ambiente / "web_dist"
+    web.mkdir()
+    (web / "index.html").write_text("<!doctype html>", encoding="utf-8")
+    monkeypatch.setenv("WEB_DIR", str(web))
+    chamadas = _servir_falso(monkeypatch)
+    r = runner.invoke(cli.app, ["servir", "--port", "8123"])
+    assert r.exit_code == 0, r.output
+    assert "Interface web: http://127.0.0.1:8123/" in r.output
+    assert "npm run build" not in r.output
+    assert chamadas == [{"host": "127.0.0.1", "port": 8123}]
+
+
+def test_servir_avisa_sem_build(ambiente, monkeypatch):
+    monkeypatch.setenv("WEB_DIR", str(ambiente / "nao_existe"))
+    chamadas = _servir_falso(monkeypatch)
+    r = runner.invoke(cli.app, ["servir"])
+    assert r.exit_code == 0, r.output
+    assert "npm run build" in r.output
+    assert "Interface web: http://" not in r.output
+    assert chamadas == [{"host": "127.0.0.1", "port": 8000}]
