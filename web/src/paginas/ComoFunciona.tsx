@@ -1,6 +1,13 @@
 // Explicação técnica do projeto: o que é RAG, o caminho de uma pergunta, a ingestão e a arquitetura.
 // Texto estático; os números (1800 caracteres, 20 candidatos, k = 60, 5 trechos) são os do código.
 import { Link } from "react-router";
+import {
+  DiagramaArquitetura,
+  DiagramaEmbeddings,
+  DiagramaIngestao,
+  DiagramaPergunta,
+  DiagramaSemComRag,
+} from "../componentes/Diagramas";
 
 interface Etapa {
   titulo: string;
@@ -109,6 +116,12 @@ export default function ComoFunciona() {
           modelo junto com a pergunta. O modelo passa a <strong>redigir</strong> a resposta a partir do que recebeu,
           como numa prova com consulta.
         </p>
+        <DiagramaSemComRag />
+        <p className="analogia">
+          <strong>Analogia:</strong> um chat comum é um candidato fazendo prova de memória. O RAG é o mesmo candidato
+          com o material aberto na mesa: antes de escrever, ele procura as páginas certas e responde dizendo de onde
+          tirou cada informação.
+        </p>
         <p>Para estudar para concurso, isso resolve três problemas de um chat comum:</p>
         <ul>
           <li>
@@ -128,7 +141,72 @@ export default function ComoFunciona() {
 
       <section aria-labelledby="t-pergunta">
         <h2 id="t-pergunta">O caminho de uma pergunta</h2>
+        <p>
+          Entre você apertar Enter e a resposta aparecer, a pergunta passa por duas buscas ao mesmo tempo, uma fusão
+          dos resultados e o modelo de linguagem:
+        </p>
+        <DiagramaPergunta />
         <Etapas itens={PERGUNTA} rotulo="Etapas de uma pergunta" />
+
+        <h3>Embedding: um mapa de significados</h3>
+        <p>
+          Um <strong>embedding</strong> transforma um texto numa lista de números (aqui, 384) que funciona como uma
+          coordenada. O modelo foi treinado para que textos de sentido parecido recebam coordenadas próximas, mesmo
+          sem palavras em comum. Buscar por significado é, então, procurar os pontos mais perto da pergunta:
+        </p>
+        <DiagramaEmbeddings />
+        <p className="dica">
+          O desenho tem 2 dimensões só para caber na tela; o real tem 384. A distância usada é o cosseno do ângulo
+          entre os vetores, calculado pelo Postgres com a extensão pgvector.
+        </p>
+
+        <h3>Fusão RRF na prática</h3>
+        <p>
+          Cada busca devolve uma lista ordenada. A Reciprocal Rank Fusion dá a cada trecho 1 / (60 + posição) em cada
+          lista em que ele aparece e soma. Um exemplo com quatro trechos:
+        </p>
+        <div className="tabela-rolagem">
+          <table className="tabela-rrf">
+            <thead>
+              <tr>
+                <th scope="col">Trecho</th>
+                <th scope="col">Posição no vetorial</th>
+                <th scope="col">Posição no BM25</th>
+                <th scope="col">Pontuação</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <th scope="row">A</th>
+                <td>1º</td>
+                <td>4º</td>
+                <td>1/61 + 1/64 = 0,0320</td>
+              </tr>
+              <tr>
+                <th scope="row">D</th>
+                <td>3º</td>
+                <td>5º</td>
+                <td>1/63 + 1/65 = 0,0313</td>
+              </tr>
+              <tr>
+                <th scope="row">C</th>
+                <td>não apareceu</td>
+                <td>1º</td>
+                <td>1/61 = 0,0164</td>
+              </tr>
+              <tr>
+                <th scope="row">B</th>
+                <td>2º</td>
+                <td>não apareceu</td>
+                <td>1/62 = 0,0161</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <p className="dica">
+          A e D ficam na frente porque as duas buscas concordam sobre eles, mesmo sem serem o 1º de nenhuma. O 60
+          suaviza a diferença entre as primeiras posições, para uma única lista não decidir sozinha.
+        </p>
         <p className="dica">
           A busca usa dois métodos porque eles erram em lugares diferentes: o vetorial entende sinônimos e
           paráfrases, o BM25 não perde termos exatos. A fusão por posição não depende de as notas dos dois estarem
@@ -138,6 +216,11 @@ export default function ComoFunciona() {
 
       <section aria-labelledby="t-ingestao">
         <h2 id="t-ingestao">Como o material vira índice</h2>
+        <p>
+          A busca só é rápida porque o trabalho pesado é feito antes, uma vez, quando o material entra na base. É a
+          ingestão, uma esteira com cinco estações:
+        </p>
+        <DiagramaIngestao />
         <Etapas itens={INGESTAO} rotulo="Etapas da ingestão" />
       </section>
 
@@ -157,6 +240,8 @@ export default function ComoFunciona() {
 
       <section aria-labelledby="t-arquitetura">
         <h2 id="t-arquitetura">Arquitetura do sistema</h2>
+        <p>O caminho de uma visita ao site público, do seu navegador até o banco e o modelo de linguagem:</p>
+        <DiagramaArquitetura />
         <div className="camadas">
           <div className="camada">
             <h3>Navegador</h3>
@@ -205,6 +290,27 @@ export default function ComoFunciona() {
             GitHub.
           </li>
         </ul>
+      </section>
+
+      <section aria-labelledby="t-glossario">
+        <h2 id="t-glossario">Glossário</h2>
+        <dl className="glossario">
+          <dt>LLM (modelo de linguagem)</dt>
+          <dd>O programa que escreve as respostas, como os do Groq e do Gemini. Ele gera texto, mas não sabe de onde
+            tirou cada coisa: por isso o RAG entrega as fontes a ele.</dd>
+          <dt>Trecho (chunk)</dt>
+          <dd>Um pedaço do material com até 1800 caracteres. É a unidade que a busca encontra e que vira citação.</dd>
+          <dt>Embedding (vetor)</dt>
+          <dd>A lista de 384 números que representa o sentido de um texto. Textos parecidos têm vetores próximos.</dd>
+          <dt>pgvector</dt>
+          <dd>Extensão do Postgres que guarda vetores e acha os mais próximos de um vetor dado.</dd>
+          <dt>BM25</dt>
+          <dd>Busca clássica por palavras: valoriza termos raros que aparecem no trecho e na pergunta.</dd>
+          <dt>RRF</dt>
+          <dd>Reciprocal Rank Fusion: junta listas ordenadas somando 1 / (60 + posição) de cada trecho.</dd>
+          <dt>Ingestão</dt>
+          <dd>O preparo do material: ler os PDFs, cortar em trechos, calcular os vetores e gravar no banco.</dd>
+        </dl>
       </section>
 
       <section aria-labelledby="t-dados">

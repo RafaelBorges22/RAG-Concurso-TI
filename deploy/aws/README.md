@@ -94,6 +94,9 @@ frente dela e dá um endereço como `rag-concurso.SEU-USUARIO.workers.dev`:
    `PROXIES_CONFIAVEIS=2`, o limite por IP valeria para todos os visitantes juntos.
 5. Perguntas respondidas com a chave do dono têm um teto total por hora (`LIMITE_CHAVE_DO_SITE_POR_HORA`, padrão 200
    por instância): acima dele, o site pede a chave pessoal.
+6. **Settings → Triggers → Cron Triggers → Add**: `*/5 * * * *`. O Worker chama a função a cada 5 minutos para ela
+   não esfriar: fria, a 1ª pergunta passa de 2 minutos (imagem de 1 GB, torch, modelo e índice). Custo dentro da
+   cota gratuita do Lambda (~2 mil GB-s por mês de 400 mil).
 
 ## Conferir
 

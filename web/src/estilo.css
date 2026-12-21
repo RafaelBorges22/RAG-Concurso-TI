@@ -111,6 +111,7 @@ a {
   display: flex;
   flex-direction: column;
   min-height: 0;
+  min-width: 0; /* conteúdo largo (diagramas, tabelas) rola dentro de si, sem alargar a página */
   height: 100%;
 }
 
@@ -1476,4 +1477,165 @@ summary {
   margin: 0;
   color: var(--texto-suave);
   font-size: 0.95rem;
+}
+
+/* Diagramas da página Como funciona (SVG com as cores do tema) */
+.diagrama {
+  margin: 1rem 0 1.25rem;
+}
+
+.diagrama-rolagem,
+.tabela-rolagem {
+  overflow-x: auto;
+}
+
+.diagrama svg {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.d-caixa rect,
+.d-caixa path,
+.d-caixa ellipse {
+  fill: var(--superficie-alta);
+  stroke: var(--borda-forte);
+  stroke-width: 1.5;
+}
+
+.d-destaque rect {
+  fill: var(--primaria-clara);
+  stroke: var(--primaria);
+}
+
+.d-externo rect {
+  stroke-dasharray: 6 4;
+}
+
+.d-dado path,
+.d-dado ellipse {
+  fill: var(--ok-fundo);
+  stroke: var(--ok);
+}
+
+.d-caixa text {
+  fill: var(--texto);
+  font-size: 14px;
+  text-anchor: middle;
+  dominant-baseline: middle;
+}
+
+.d-linha {
+  fill: none;
+  stroke: var(--primaria);
+  stroke-width: 2;
+}
+
+.d-seta {
+  fill: var(--primaria);
+}
+
+.d-rotulo {
+  fill: var(--texto-suave);
+  font-size: 12px;
+  text-anchor: middle;
+}
+
+.d-titulo {
+  fill: var(--texto);
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.d-centro {
+  text-anchor: middle;
+}
+
+.d-divisa {
+  stroke: var(--borda);
+  stroke-dasharray: 4 4;
+}
+
+.d-grupo {
+  fill: none;
+  stroke: var(--aviso);
+  stroke-width: 1.5;
+  stroke-dasharray: 6 4;
+}
+
+.d-plano {
+  fill: var(--superficie);
+  stroke: var(--borda);
+}
+
+.d-raio {
+  fill: var(--primaria-clara);
+  stroke: var(--primaria);
+  stroke-dasharray: 5 4;
+  opacity: 0.6;
+}
+
+.d-ponto text {
+  fill: var(--texto);
+  font-size: 13px;
+}
+
+.d-grupo-1 circle {
+  fill: var(--primaria);
+}
+
+.d-grupo-2 circle {
+  fill: var(--ok);
+}
+
+.d-grupo-3 circle {
+  fill: var(--aviso);
+}
+
+.d-consulta circle {
+  fill: var(--erro);
+  stroke: var(--texto);
+  stroke-width: 2;
+}
+
+.d-consulta text {
+  fill: var(--erro);
+  font-size: 13px;
+  font-weight: 700;
+  text-anchor: middle;
+}
+
+.analogia {
+  padding: 0.75rem 1rem;
+  border-left: 3px solid var(--primaria);
+  background: var(--superficie);
+  border-radius: 0 var(--raio) var(--raio) 0;
+}
+
+.tabela-rrf {
+  border-collapse: collapse;
+  margin: 0.75rem 0;
+  min-width: 30rem;
+}
+
+.tabela-rrf th,
+.tabela-rrf td {
+  padding: 0.4rem 0.75rem;
+  border-bottom: 1px solid var(--borda);
+  text-align: left;
+}
+
+.tabela-rrf thead th {
+  color: var(--texto-suave);
+  font-weight: 600;
+}
+
+.glossario dt {
+  font-weight: 700;
+  margin-top: 0.75rem;
+}
+
+.glossario dd {
+  margin: 0.15rem 0 0;
+  color: var(--texto-suave);
 }

@@ -436,6 +436,21 @@ def test_aquecer_carrega_embedder_sem_requisicao(settings):
     assert carregou.wait(timeout=5)
 
 
+def test_aquecer_ja_carrega_o_modelo_de_embeddings(settings):
+    import threading
+
+    carregou_modelo = threading.Event()
+
+    class EmbedderQueAvisa(FakeEmbedder):
+        def embed_query(self, text):
+            carregou_modelo.set()
+            return super().embed_query(text)
+
+    create_app(settings, embedder_factory=lambda _s: EmbedderQueAvisa(), llm_factory=lambda s: FakeLLM([]),
+               aquecer=True)
+    assert carregou_modelo.wait(timeout=5)
+
+
 def test_sem_aquecer_embedder_fica_sob_demanda(settings):
     chamadas = []
     create_app(settings, embedder_factory=lambda s: chamadas.append(s) or FakeEmbedder(),

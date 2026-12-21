@@ -412,7 +412,8 @@ def servir(host: Annotated[str, typer.Option(help="Endereço de escuta.")] = "12
         typer.echo(f"Aviso: interface web não compilada ({settings.web_dir}). "
                    "Rode `cd web && npm install && npm run build`; a API sobe mesmo assim.")
     if settings.modo_publico:
-        typer.echo("Modo público: cada visitante usa a própria chave de API e tem o próprio histórico.")
+        typer.echo("Modo público: sem histórico no servidor; o chat usa a chave do visitante ou, sem ela, a do site "
+                   "(se configurada).")
     # O IP real do visitante é lido do X-Forwarded-For pela própria API (PROXIES_CONFIAVEIS), não pelo uvicorn.
     try:
         app_ = create_app(settings, aquecer=True)

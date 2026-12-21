@@ -107,6 +107,14 @@ class _Recursos:
             try:
                 self.retriever_ou_none()
             except Exception as e:
+                log.warning("Aquecimento do índice falhou: %s: %s", type(e).__name__, e)
+            try:  # o modelo (torch) só carrega no primeiro embed: a parte mais lenta de uma função fria
+                with self._lock_retriever:
+                    if self._embedder is None:
+                        self._embedder = self._embedder_factory(self.settings)
+                    embedder = self._embedder
+                embedder.embed_query("aquecimento")
+            except Exception as e:
                 log.warning("Aquecimento do embedder falhou: %s: %s", type(e).__name__, e)
 
         threading.Thread(target=_carregar, name="aquecer-embedder", daemon=True).start()
