@@ -154,6 +154,10 @@ export default function Chat() {
               </li>
             ))}
           </ul>
+          <p className="aviso-base">
+            A base de estudo ainda é limitada: o chat só responde com o que está no material. Se a sua pergunta ficar
+            sem resposta, ajude a ampliá-la. <Link to="/contribuir">Contribua com um trabalho seu</Link>.
+          </p>
         </div>
       </div>
     );
@@ -222,7 +226,10 @@ function Resposta({ id, resposta }: { id: string; resposta: RespostaPergunta }) 
   return (
     <div className="msg-corpo">
       {resposta.recusou && (
-        <p className="aviso">O material não encontrou base suficiente para responder a esta pergunta.</p>
+        <p className="aviso">
+          O material não encontrou base suficiente para responder a esta pergunta. A base ainda é limitada: se você
+          conhece bem o assunto, <Link to="/contribuir">envie um trabalho seu</Link> para que ela passe a cobri-lo.
+        </p>
       )}
       {resposta.sem_citacao && <p className="aviso">Resposta sem citação do material: confira antes de confiar.</p>}
       <TextoResposta texto={resposta.texto} citacoes={resposta.citacoes} prefixo={`fonte-${id}`} />

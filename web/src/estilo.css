@@ -1661,3 +1661,12 @@ a.botao-primario:hover {
 .guia-contribuir ul {
   padding-left: 1.3rem;
 }
+
+/* Tela inicial do chat: aviso de que a base é limitada, com convite para contribuir */
+.aviso-base {
+  max-width: 40rem;
+  margin: 1.25rem auto 0;
+  color: var(--texto-suave);
+  font-size: 0.9rem;
+  text-align: center;
+}

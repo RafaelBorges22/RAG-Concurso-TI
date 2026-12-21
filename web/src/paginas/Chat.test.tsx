@@ -99,6 +99,14 @@ describe("Chat", () => {
     await perguntar();
     expect(await screen.findByText(/não encontrou base suficiente/i)).toBeInTheDocument();
     expect(screen.queryByText("Fontes")).not.toBeInTheDocument();
+    const convite = screen.getByRole("link", { name: "envie um trabalho seu" });
+    expect(convite).toHaveAttribute("href", "/contribuir");
+  });
+
+  it("a tela inicial avisa que a base é limitada e convida a contribuir", () => {
+    abrir();
+    expect(screen.getByText(/A base de estudo ainda é limitada/)).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Contribua com um trabalho seu" })).toHaveAttribute("href", "/contribuir");
   });
 
   it("sem_citacao mostra aviso", async () => {
