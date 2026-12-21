@@ -2,11 +2,11 @@
 
 import json
 import re
-import sqlite3
 import unicodedata
 from collections.abc import Callable
 from dataclasses import dataclass
 
+from rag_concursos.storage.db import Conexao
 from rag_concursos.llm.client import LLMClient, LLMUnavailable
 from rag_concursos.storage import db
 
@@ -28,7 +28,7 @@ class ResumoClassificacao:
     motivo: str | None = None
 
 
-def _temas(conn: sqlite3.Connection) -> dict[int, str]:
+def _temas(conn: Conexao) -> dict[int, str]:
     """Só os DOCs do material: contribuições de visitantes não são temas (e o título delas não vai ao prompt)."""
     return {doc_id: tema for doc_id, (tema, _prioridade) in db.load_temas(conn).items()}
 
@@ -59,7 +59,7 @@ def interpretar(resposta: str, validos: set[int]) -> tuple[int | None, str]:
     return doc, confianca
 
 
-def classificar_pendentes(conn: sqlite3.Connection, llm: LLMClient, modelo: str,
+def classificar_pendentes(conn: Conexao, llm: LLMClient, modelo: str,
                           limite: int | None = None,
                           progresso: Callable[[int, int], None] | None = None) -> ResumoClassificacao:
     temas = _temas(conn)

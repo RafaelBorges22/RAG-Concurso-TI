@@ -2,10 +2,10 @@
 
 import hashlib
 import re
-import sqlite3
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
+from rag_concursos.storage.db import Conexao
 from rag_concursos.answer import build_user_prompt
 from rag_concursos.index.hybrid import Hit, HybridRetriever
 from rag_concursos.llm.client import LLMClient, LLMUnavailable
@@ -99,7 +99,7 @@ def _chave(modo: str, questao_id: str, modelo: str, prompt: str) -> str:
     return hashlib.sha256(f"{modo}|{questao_id}|{modelo}|{h_prompt}".encode()).hexdigest()
 
 
-def _conjuntos(conn: sqlite3.Connection) -> dict[str, list[Question]]:
+def _conjuntos(conn: Conexao) -> dict[str, list[Question]]:
     provas = [q for q in db.load_questions(conn, "prova") if q.status in ("ok", "preliminar") and q.gabarito]
     materiais = [q for q in db.load_questions(conn, "material") if q.status == "ok" and q.gabarito]
     return {"prova": provas, "material": materiais}
@@ -109,7 +109,7 @@ def _taxa(pares: list[tuple[bool, ...]], i: int) -> int:
     return sum(p[i] for p in pares)
 
 
-def avaliar(conn: sqlite3.Connection, retriever: HybridRetriever, llm: LLMClient, modelo: str,
+def avaliar(conn: Conexao, retriever: HybridRetriever, llm: LLMClient, modelo: str,
             k: int = 5, limite: int | None = None,
             progresso: Callable[[int, int], None] | None = None,
             modelo_embeddings: str = "") -> RelatorioAvaliacao:

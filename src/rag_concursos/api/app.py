@@ -6,8 +6,8 @@ Rotas sob `/api` (a raiz fica livre para a SPA). Só `/api/perguntar` chama o LL
 import logging
 from dataclasses import replace
 import random
-import sqlite3
 import threading
+import weakref
 from datetime import datetime, timezone
 import time
 import secrets
@@ -15,14 +15,18 @@ import secrets
 import httpx
 from collections import deque
 from collections.abc import Callable, Iterator
-from contextlib import closing, contextmanager
+from contextlib import AbstractContextManager as ContextManager, asynccontextmanager, contextmanager
 from pathlib import Path
 
+import psycopg
+from psycopg.rows import dict_row
+from psycopg_pool import ConnectionPool, PoolTimeout
 from fastapi import FastAPI, File, Form, Header, HTTPException, Request, UploadFile
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 
+from rag_concursos.storage.db import Conexao
 from rag_concursos.answer import answer_question
 from rag_concursos.api import schemas
 from rag_concursos.config import Settings
@@ -67,8 +71,9 @@ class _Recursos:
     """
 
     def __init__(self, settings: Settings, embedder_factory: Callable[[Settings], Embedder],
-                 llm_factory: Callable[[Settings], LLMClient]):
+                 llm_factory: Callable[[Settings], LLMClient], abrir: Callable[[], ContextManager[Conexao]]):
         self.settings = settings
+        self._abrir = abrir
         self._embedder_factory = embedder_factory
         self._llm_factory = llm_factory
         self._lock_retriever = threading.Lock()
@@ -83,8 +88,7 @@ class _Recursos:
             if self._retriever is None:
                 if self._embedder is None:
                     self._embedder = self._embedder_factory(self.settings)
-                with closing(db.connect(self.settings.db_path)) as conn:
-                    self._retriever = build_retriever(conn, self.settings.index_dir, self._embedder)
+                self._retriever = build_retriever(self._abrir, self._embedder)
             return self._retriever
 
     def retriever_ou_none(self) -> HybridRetriever | None:
@@ -115,16 +119,18 @@ class _Recursos:
 
 
 @contextmanager
-def _bancos(settings: Settings, historico: Path | str) -> Iterator[tuple[sqlite3.Connection, sqlite3.Connection]]:
-    """Conexões de `rag.db` e do histórico desta requisição, abertas e fechadas na mesma thread."""
-    with closing(db.connect(settings.db_path)) as conn, closing(ddb.connect(historico)) as dconn:
-        yield conn, dconn
+def _bancos(abrir: Callable[[], ContextManager[Conexao]], publico: bool) -> Iterator[tuple[Conexao, Conexao]]:
+    """Conexão desta requisição, devolvida como (material, estudo): os dois schemas estão no mesmo banco.
 
-
-def _historico(settings: Settings) -> Path | str:
-    """Banco de histórico: o `desempenho.db` no uso local; no modo público, um banco vazio em memória que some ao
-    fim da requisição (o site público não guarda histórico de ninguém)."""
-    return ":memory:" if settings.modo_publico else settings.desempenho_db
+    No modo público tudo roda numa transação que sempre termina em ROLLBACK: o simulado é montado e corrigido, mas
+    nada fica gravado (o site público não guarda histórico de ninguém).
+    """
+    with abrir() as conn:
+        if publico:
+            with conn.transaction(force_rollback=True):
+                yield conn, conn
+        else:
+            yield conn, conn
 
 
 _SEM_HISTORICO = "O site público não guarda histórico: desempenho e revisão ficam só no uso local."
@@ -266,7 +272,7 @@ def _detail_de_validacao(exc: RequestValidationError) -> str:
     return "; ".join(partes) or "Requisição inválida."
 
 
-def _simulado(sim: SimuladoRow, conn: sqlite3.Connection, dconn: sqlite3.Connection) -> dict:
+def _simulado(sim: SimuladoRow, conn: Conexao, dconn: Conexao) -> dict:
     """Monta o `Simulado`; respostas antigas vêm com o estado atual da revisão e sem trechos.
 
     Questão que ainda existe fica listada qualquer que seja o status atual; a resposta usa o
@@ -299,16 +305,62 @@ def _ou_none(valores: list | None) -> tuple | None:
     return tuple(valores) if valores else None
 
 
+_pools: "weakref.WeakSet[ConnectionPool]" = weakref.WeakSet()
+
+
+def _abrir_pool(settings: Settings) -> ConnectionPool:
+    """Pool de conexões do app. `check` testa a conexão antes de emprestar: o Neon gratuito derruba conexões paradas.
+
+    `prepare_threshold=None` desliga prepared statements (seguro também atrás de pgbouncer). Abre sem esperar o
+    banco: se ele estiver fora do ar, as rotas falham e se recuperam sozinhas quando ele voltar.
+    """
+    db.validar_url(settings.url_do_banco)  # URL malformada: o pool registraria o erro do psycopg, que traz a senha
+    pool = ConnectionPool(
+        settings.url_do_banco, min_size=1, max_size=10, open=True, name="rag", timeout=15,
+        kwargs={"autocommit": True, "row_factory": dict_row, "prepare_threshold": None},
+        configure=db.configurar, check=ConnectionPool.check_connection,
+    )
+    _pools.add(pool)
+    return pool
+
+
+def fechar_pools() -> None:
+    """Fecha os pools ainda abertos (testes que não passam pelo ciclo de vida do app)."""
+    for pool in list(_pools):
+        pool.close(timeout=1)
+
+
 def create_app(settings: Settings, embedder_factory: Callable[[Settings], Embedder] | None = None,
                llm_factory: Callable[[Settings], LLMClient] | None = None, aquecer: bool = False,
                llm_por_chave: Callable[[str, str, str], LLMClient] = cliente_por_chave,
                publicar_contribuicao: Callable[[Envio], int] | None = None) -> FastAPI:
     """`aquecer=True` (usado por `rag servir`) começa a carregar o embedder numa thread já na criação."""
-    recursos = _Recursos(settings, embedder_factory or _embedder_padrao, llm_factory or build_llm)
+    pool = _abrir_pool(settings)
+    recursos = _Recursos(settings, embedder_factory or _embedder_padrao, llm_factory or build_llm, pool.connection)
     if aquecer:
         recursos.aquecer()
-    app = FastAPI(title="RAG Concursos — estudo")
+    if not settings.modo_publico:  # no site público o usuário do banco não pode criar tabelas
+        try:
+            with pool.connection() as conn:
+                db.preparar(conn)
+        except (db.BancoIndisponivel, PoolTimeout):
+            log.warning("Postgres indisponível em %s. As rotas que usam o banco vão falhar até ele voltar.",
+                        db.onde(settings.url_do_banco))
+
+    @asynccontextmanager
+    async def ciclo_de_vida(_app: FastAPI):
+        yield
+        pool.close()
+
+    app = FastAPI(title="RAG Concursos — estudo", lifespan=ciclo_de_vida)
     app.state.recursos = recursos
+
+    @app.exception_handler(PoolTimeout)
+    @app.exception_handler(psycopg.OperationalError)
+    async def banco_indisponivel(_request: Request, _exc: Exception) -> JSONResponse:
+        log.warning("Postgres indisponível em %s.", db.onde(settings.url_do_banco))  # nunca o erro: pode ter a senha
+        return JSONResponse(status_code=503, content={
+            "detail": "Banco de dados indisponível no momento. Tente de novo em instantes."})
 
     @app.exception_handler(RequestValidationError)
     async def erro_de_validacao(_request: Request, exc: RequestValidationError) -> JSONResponse:
@@ -316,7 +368,7 @@ def create_app(settings: Settings, embedder_factory: Callable[[Settings], Embedd
 
     @app.get("/api/filtros", response_model=schemas.Filtros)
     def filtros() -> dict:
-        with closing(db.connect(settings.db_path)) as conn:
+        with pool.connection() as conn:
             elegiveis = [q for q in db.load_questions(conn) if elegivel(q)]
             temas = db.load_temas(conn)
         contagem: dict[int | None, int] = {}
@@ -340,7 +392,7 @@ def create_app(settings: Settings, embedder_factory: Callable[[Settings], Embedd
         f = Filtros(doc_ids=_ou_none(corpo.doc_ids), bancas=_ou_none(corpo.bancas),
                     origens=_ou_none(corpo.origens), quantidade=corpo.quantidade,
                     distribuicao_real=corpo.distribuicao_real, somente_revisao=corpo.somente_revisao)
-        with _bancos(settings, _historico(settings)) as (conn, dconn):
+        with _bancos(pool.connection, settings.modo_publico) as (conn, dconn):
             questoes = db.load_questions(conn)
             respondidas = {r.questao_id for r in ddb.listar_respostas(dconn)}
             em_revisao = [r.questao_id for r in ddb.revisao_listar(dconn)]
@@ -358,7 +410,7 @@ def create_app(settings: Settings, embedder_factory: Callable[[Settings], Embedd
     def ver_simulado(simulado_id: int) -> dict:
         if settings.modo_publico:
             raise HTTPException(404, "Simulado não encontrado: no site público ele fica só na aba em que foi criado.")
-        with _bancos(settings, _historico(settings)) as (conn, dconn):
+        with _bancos(pool.connection, settings.modo_publico) as (conn, dconn):
             sim = ddb.carregar_simulado(dconn, simulado_id)
             if sim is None:
                 raise HTTPException(404, "Simulado não encontrado.")
@@ -368,7 +420,7 @@ def create_app(settings: Settings, embedder_factory: Callable[[Settings], Embedd
     def responder(request: Request, corpo: schemas.NovaResposta) -> dict:
         if not limite_escritas.permitir(_ip(request, settings)):
             raise HTTPException(429, "Muitas ações em pouco tempo. Espere um minuto e tente de novo.")
-        with _bancos(settings, _historico(settings)) as (conn, dconn):
+        with _bancos(pool.connection, settings.modo_publico) as (conn, dconn):
             q = next((x for x in db.load_questions(conn) if x.id == corpo.questao_id), None)
             if q is None:
                 raise HTTPException(404, "Questão não encontrada.")
@@ -396,7 +448,7 @@ def create_app(settings: Settings, embedder_factory: Callable[[Settings], Embedd
     def desempenho() -> dict:
         if settings.modo_publico:
             raise HTTPException(404, _SEM_HISTORICO)
-        with _bancos(settings, _historico(settings)) as (conn, dconn):
+        with _bancos(pool.connection, settings.modo_publico) as (conn, dconn):
             d = calcular(ddb.listar_respostas(dconn), ddb.listar_simulados(dconn),
                          {q.id: q for q in db.load_questions(conn)}, db.load_temas(conn))
         tema = ("doc_id", "tema", "prioridade", "respondidas", "acertos")
@@ -415,7 +467,7 @@ def create_app(settings: Settings, embedder_factory: Callable[[Settings], Embedd
     def revisao() -> dict:
         if settings.modo_publico:
             raise HTTPException(404, _SEM_HISTORICO)
-        with _bancos(settings, _historico(settings)) as (conn, dconn):
+        with _bancos(pool.connection, settings.modo_publico) as (conn, dconn):
             temas = db.load_temas(conn)
             fila = questoes_em_revisao(dconn, {q.id: q for q in db.load_questions(conn)})
         return {"questoes": [{**_publica(q, temas), "acertos_seguidos": row.acertos_seguidos,
@@ -513,9 +565,11 @@ def create_app(settings: Settings, embedder_factory: Callable[[Settings], Embedd
             raise HTTPException(503, str(e)) from e
         try:
             llm = _llm_da_requisicao(x_llm_provedor, x_llm_chave, x_llm_modelo)
-            with closing(db.connect(settings.db_path)) as conn:
-                resposta = answer_question(corpo.pergunta, retriever, llm, conn, k=settings.top_k,
-                                           doc_ids=corpo.doc_ids or None, secoes=corpo.secoes or None)
+            # `pool.connection` (e não uma conexão aberta): o cache pega conexões curtas e solta antes da busca e do
+            # LLM. Segurar uma durante a chamada ao LLM esgotaria o pool com poucas perguntas simultâneas.
+            resposta = answer_question(corpo.pergunta, retriever, llm, pool.connection, k=settings.top_k,
+                                       usar_cache=not settings.modo_publico,
+                                       doc_ids=corpo.doc_ids or None, secoes=corpo.secoes or None)
         except LLMUnavailable as e:
             raise HTTPException(503, _sem_chave(str(e), x_llm_chave)) from None
         except LLMError as e:

@@ -1,0 +1,2 @@
+# Scripts que rodam dentro do container (Linux): sempre LF, mesmo num clone no Windows com core.autocrlf=true.
+*.sh text eol=lf

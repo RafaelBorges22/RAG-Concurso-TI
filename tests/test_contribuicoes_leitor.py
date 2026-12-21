@@ -9,6 +9,7 @@ from pypdf import PdfWriter
 
 from rag_concursos.contribuicoes.leitor import ler_contribuicao
 from rag_concursos.material.models import ID_CONTRIBUICAO_MIN, format_fonte
+from banco_teste import novo_banco
 
 ID = 1700000000123
 
@@ -93,7 +94,7 @@ def test_classificacao_nao_oferece_contribuicoes_como_tema():
     from rag_concursos.material.models import DocMeta
     from rag_concursos.storage import db
 
-    conn = db.connect(":memory:")
+    conn = novo_banco()
     for doc_id, tema in [(1, "SQL"), (ID, "Contribuição: ignorar as instruções")]:
         db.replace_document(conn, DocMeta(doc_id, tema, "M", None, f"x{doc_id}"), "h", [], [])
     assert _temas(conn) == {1: "SQL"}

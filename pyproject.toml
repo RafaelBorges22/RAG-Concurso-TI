@@ -12,6 +12,9 @@ dependencies = [
     "httpx>=0.29.0",
     "numpy>=2.5.5",
     "openai>=3.71.0",
+    "pgvector>=0.5.1",
+    "psycopg-pool>=3.3.4",
+    "psycopg[binary]>=3.3.10",
     "pydantic-settings>=2.16.4",
     "pypdf>=7.4.0",
     "python-multipart>=0.0.37",
@@ -33,6 +36,7 @@ build-backend = "uv_build"
 dev = [
     "httpx>=0.29.0",
     "pytest>=9.2.0",
+    "testcontainers[postgres]>=4.15.0",
 ]
 
 [tool.pytest.ini_options]

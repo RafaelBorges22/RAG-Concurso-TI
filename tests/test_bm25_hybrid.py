@@ -1,6 +1,5 @@
 from rag_concursos.index.bm25 import BM25Index, tokenize
 from rag_concursos.index.hybrid import HybridRetriever, rrf_fuse
-from rag_concursos.index.vector_store import VectorIndex
 from rag_concursos.material.models import Chunk
 
 
@@ -29,8 +28,14 @@ def test_hybrid_filtros(fake_embedder):
         Chunk("08-s2-001", 8, "Seg", "A", "Teoria essencial", 5, 5, "Diffie-Hellman e man-in-the-middle"),
     ]}
     ids = list(chunks)
-    vec = VectorIndex(ids, fake_embedder.embed_passages([chunks[i].texto for i in ids]))
-    r = HybridRetriever(chunks, vec, BM25Index([(i, chunks[i].texto) for i in ids]), fake_embedder)
+    vetores = dict(zip(ids, fake_embedder.embed_passages([chunks[i].texto for i in ids])))
+
+    def buscar(q, k, permitidos):  # a busca vetorial de verdade (pgvector) tem testes em test_pgvector.py
+        pontos = sorted(((i, float(v @ q)) for i, v in vetores.items() if permitidos is None or i in permitidos),
+                        key=lambda x: -x[1])
+        return pontos[:k]
+
+    r = HybridRetriever(chunks, buscar, BM25Index([(i, chunks[i].texto) for i in ids]), fake_embedder)
     assert r.search("union all", k=1)[0].chunk.id == "01-s2-001"
     assert {h.chunk.doc_id for h in r.search("x", doc_ids=[8])} == {8}
     assert {h.chunk.secao for h in r.search("x", secoes=["Checklist"])} == {"Checklist"}

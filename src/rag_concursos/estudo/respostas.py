@@ -1,11 +1,13 @@
 """Registro de respostas e regra da lista de revisão (erro entra; 2 acertos seguidos saem)."""
 
-import sqlite3
 from dataclasses import dataclass
+
+import psycopg
 
 from rag_concursos.estudo.selecao import elegivel
 from rag_concursos.material.models import Question
 from rag_concursos.storage import desempenho_db as ddb
+from rag_concursos.storage.db import Conexao
 from rag_concursos.storage.desempenho_db import RevisaoRow
 
 ACERTOS_PARA_SAIR = 2
@@ -31,7 +33,7 @@ class ResultadoResposta:
     acertos_seguidos: int
 
 
-def registrar_resposta(conn: sqlite3.Connection, q: Question, alternativa: str,
+def registrar_resposta(conn: Conexao, q: Question, alternativa: str,
                        simulado_id: int | None, agora: str) -> ResultadoResposta:
     """Grava a resposta e atualiza a revisão numa única transação."""
     letra = alternativa.strip().upper()
@@ -48,7 +50,7 @@ def registrar_resposta(conn: sqlite3.Connection, q: Question, alternativa: str,
 
     correta = letra == q.gabarito
     try:
-        with conn:
+        with conn.transaction():
             ddb.inserir_resposta(conn, simulado_id, q.id, letra, correta, agora)
             atual = ddb.revisao_get(conn, q.id)
             if not correta:
@@ -62,14 +64,14 @@ def registrar_resposta(conn: sqlite3.Connection, q: Question, alternativa: str,
             else:
                 ddb.revisao_set(conn, q.id, atual + 1, agora)
                 em_revisao, acertos = True, atual + 1
-    except sqlite3.IntegrityError as e:
+    except psycopg.errors.UniqueViolation as e:
         raise RespostaDuplicada("Questão já respondida neste simulado.") from e
 
     return ResultadoResposta(q.id, letra, correta, q.gabarito, q.comentario, q.status,
                              em_revisao, acertos)
 
 
-def questoes_em_revisao(conn: sqlite3.Connection,
+def questoes_em_revisao(conn: Conexao,
                         questoes: dict[str, Question]) -> list[tuple[Question, RevisaoRow]]:
     """Questões da revisão que ainda existem e são elegíveis, na ordem da fila."""
     saida = []

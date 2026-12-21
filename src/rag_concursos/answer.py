@@ -3,9 +3,11 @@
 import hashlib
 import json
 import re
-import sqlite3
+from collections.abc import Callable
+from contextlib import AbstractContextManager, nullcontext
 from dataclasses import asdict, dataclass
 
+from rag_concursos.storage.db import Conexao
 from rag_concursos.index.hybrid import Hit, HybridRetriever
 from rag_concursos.llm.client import LLMClient
 from rag_concursos.material.models import format_fonte
@@ -83,10 +85,26 @@ def _citacoes(texto: str, hits: list[Hit]) -> list[Citation]:
     return result
 
 
-def answer_question(pergunta: str, retriever: HybridRetriever, llm: LLMClient, conn: sqlite3.Connection,
-                    k: int = 5, doc_ids: list[int] | None = None, secoes: list[str] | None = None) -> Answer:
+Banco = Conexao | Callable[[], AbstractContextManager[Conexao]]
+
+
+def _usar(banco: Banco) -> AbstractContextManager[Conexao]:
+    return nullcontext(banco) if isinstance(banco, Conexao) else banco()
+
+
+def answer_question(pergunta: str, retriever: HybridRetriever, llm: LLMClient, banco: Banco,
+                    k: int = 5, doc_ids: list[int] | None = None, secoes: list[str] | None = None,
+                    usar_cache: bool = True) -> Answer:
+    """`usar_cache=False` (site público): não lê nem grava o cache de respostas.
+
+    `banco` é uma conexão ou uma função que empresta uma (`pool.connection`, na API). Com a função, a conexão é
+    pedida só para ler e para gravar o cache, e devolvida antes da busca e da chamada ao LLM.
+    """
     key = _cache_key(pergunta, k, doc_ids, secoes)
-    cached = db.cache_get(conn, key)
+    cached = None
+    if usar_cache:
+        with _usar(banco) as conn:
+            cached = db.cache_get(conn, key)
     if cached is not None:
         d = json.loads(cached)
         d["citacoes"] = [Citation(**c) for c in d["citacoes"]]
@@ -101,5 +119,7 @@ def answer_question(pergunta: str, retriever: HybridRetriever, llm: LLMClient, c
     citacoes = _citacoes(texto, hits)
     recusou = normalizar(texto).startswith(normalizar(RECUSA).rstrip("."))
     answer = Answer(texto, citacoes, recusou, not recusou and not citacoes)
-    db.cache_put(conn, key, json.dumps(asdict(answer), ensure_ascii=False))
+    if usar_cache:
+        with _usar(banco) as conn:
+            db.cache_put(conn, key, json.dumps(asdict(answer), ensure_ascii=False))
     return answer

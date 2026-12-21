@@ -9,13 +9,14 @@ from rag_concursos.estudo.respostas import (
     registrar_resposta,
 )
 from rag_concursos.storage import desempenho_db as ddb
+from banco_teste import novo_banco
 
 AGORA = "2026-12-17T10:00:00+00:00"
 
 
 @pytest.fixture
 def conn(tmp_path):
-    c = ddb.connect(tmp_path / "desempenho.db")
+    c = novo_banco()
     yield c
     c.close()
 
@@ -136,3 +137,16 @@ def test_questoes_em_revisao_ignora_removidas_e_nao_elegiveis(conn):
     q3_incompleta = questao(id="q3", status="incompleta", gabarito=None)
     res = questoes_em_revisao(conn, {"q1": q1, "q3": q3_incompleta})
     assert [(q.id, row.acertos_seguidos) for q, row in res] == [("q1", 0)]
+
+
+def test_transacao_desfaz_resposta_e_revisao_juntas(conn, monkeypatch):
+    q = questao("q9")
+    sid = ddb.criar_simulado(conn, {}, ["q9"], AGORA)
+
+    def quebrar(*_a, **_k):
+        raise RuntimeError("falha no meio")
+
+    monkeypatch.setattr(ddb, "revisao_set", quebrar)
+    with pytest.raises(RuntimeError):
+        registrar_resposta(conn, q, "B", sid, AGORA)  # errada: tentaria pôr na revisão
+    assert ddb.listar_respostas(conn) == [] and ddb.revisao_listar(conn) == []

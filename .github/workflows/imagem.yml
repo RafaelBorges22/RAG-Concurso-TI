@@ -2,7 +2,8 @@
 # O Space do Hugging Face (deploy/huggingface) parte desta imagem.
 # As ações ficam fixadas por SHA de commit (uma tag alterada não muda o build); o Dependabot propõe as atualizações.
 # Com o segredo CONTRIBUICOES_TOKEN_LEITURA e a variável CONTRIBUICOES_REPO, as contribuições aprovadas (o que está
-# na main do repositório privado) entram na imagem. Com HF_TOKEN e a variável HF_SPACE, o Space é reiniciado no fim.
+# na main do repositório privado) entram na imagem. Com o segredo DATABASE_URL_INGESTAO (usuário dono do schema no
+# Neon), a imagem nova ingere o material no banco público. Com HF_TOKEN e a variável HF_SPACE, o Space é reiniciado no fim.
 name: Imagem Docker
 
 on:
@@ -21,6 +22,7 @@ jobs:
       TOKEN_CONTRIB: ${{ secrets.CONTRIBUICOES_TOKEN_LEITURA }}
       TOKEN_HF: ${{ secrets.HF_TOKEN }}
       HF_SPACE: ${{ vars.HF_SPACE }}
+      TEM_BANCO: ${{ secrets.DATABASE_URL_INGESTAO != '' }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
@@ -62,6 +64,14 @@ jobs:
             ${{ env.IMAGEM }}:${{ github.sha }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+      # O segredo fica só no env deste passo; `-e DATABASE_URL` sem valor repassa a variável sem pô-la na linha de
+      # comando. A ingestão é incremental: só os PDFs que mudaram são reprocessados.
+      - name: Ingerir o material no banco público
+        if: env.TEM_BANCO == 'true'
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL_INGESTAO }}
+        run: docker run --rm -e DATABASE_URL "${IMAGEM}:${GITHUB_SHA}" rag ingest
 
       - name: Reiniciar o Space com a imagem nova
         if: env.TOKEN_HF != '' && env.HF_SPACE != ''

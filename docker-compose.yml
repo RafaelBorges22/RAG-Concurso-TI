@@ -1,7 +1,26 @@
-# Uso: crie o .env (copie de .env.example e preencha a chave do Groq ou do Gemini) e rode
+# Uso: crie o .env (copie de .env.example, defina POSTGRES_SENHA e a chave do Groq ou do Gemini) e rode
 #   docker compose up --build
 # Depois abra http://localhost:8000/
+# Dois containers: o Postgres (com pgvector) guarda o material indexado e o histórico; o `rag` ingere o material ao
+# iniciar (só o que mudou) e serve o site. Só o banco, para rodar o `rag` fora do Docker: docker compose up -d postgres
 services:
+  postgres:
+    image: pgvector/pgvector:pg17
+    environment:
+      POSTGRES_USER: rag
+      POSTGRES_DB: rag
+      POSTGRES_PASSWORD: ${POSTGRES_SENHA:?defina POSTGRES_SENHA no .env}
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - pgdados:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U rag -d rag"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    restart: unless-stopped
+
   rag:
     build: .
     image: rag-concurso-ti
@@ -11,14 +30,17 @@ services:
       - path: .env
         required: false
     environment:
-      # Caminhos da imagem: valem mesmo que o seu .env aponte para outras pastas.
+      # Valem mesmo que o seu .env aponte para outras pastas ou para outro banco.
       DOCS_DIR: /app/Documents
-      DATA_DIR: /app/data
       WEB_DIR: /app/web/dist
-      HISTORICO_DIR: /app/historico
-    volumes:
-      - historico:/app/historico
+      # A senha vai em PGPASSWORD (lida pelo libpq), fora da URL: assim ela pode ter @, %, / e outros caracteres.
+      DATABASE_URL: postgresql://rag@postgres:5432/rag
+      PGPASSWORD: ${POSTGRES_SENHA:?defina POSTGRES_SENHA no .env}
+      INGERIR_AO_INICIAR: "true"
+    depends_on:
+      postgres:
+        condition: service_healthy
     restart: unless-stopped
 
 volumes:
-  historico:
+  pgdados:

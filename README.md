@@ -106,8 +106,17 @@ provedor estourar a cota, o outro é usado automaticamente, e respostas repetida
 
 ## Jeito mais fácil: Docker
 
-Com o Docker você não precisa instalar Python, uv nem Node. A imagem já vem com a interface web compilada e o
-material indexado.
+Com o Docker você não precisa instalar Python, uv nem Node. O `docker compose` sobe dois containers: o **Postgres**
+(com a extensão pgvector), que guarda o material indexado e o seu histórico, e o **rag**, que já vem com a interface
+web compilada e o modelo de embeddings, indexa o material no banco ao iniciar e serve o site.
+
+```mermaid
+flowchart LR
+    N["🌐 navegador<br/>localhost:8000"] --> R["container rag<br/>(API + site)"]
+    R -- "ao iniciar: rag ingest<br/>(só o que mudou)" --> P[("container postgres<br/>pgvector")]
+    R -- "busca e histórico" --> P
+    P --- V[("volume pgdados")]
+```
 
 1. Instale o [Docker Desktop](https://www.docker.com/products/docker-desktop/) e deixe-o aberto.
 2. Baixe o projeto e crie o arquivo de configuração:
@@ -118,12 +127,12 @@ material indexado.
    cp .env.example .env        # no Windows (cmd): copy .env.example .env
    ```
 
-3. No `.env`, preencha a **sua** chave gratuita (veja [Chave do LLM](#chave-do-llm-gratuita)). Se usar só o Groq,
-   deixe `LLM_PROVIDERS=groq`.
+3. No `.env`, invente uma senha para o banco em `POSTGRES_SENHA` e preencha a **sua** chave
+   gratuita (veja [Chave do LLM](#chave-do-llm-gratuita)). Se usar só o Groq, deixe `LLM_PROVIDERS=groq`.
 4. Suba o sistema:
 
    ```bash
-   docker compose up --build   # a 1ª vez demora alguns minutos: monta a imagem e indexa os PDFs
+   docker compose up --build   # a 1ª vez demora: monta a imagem e indexa os PDFs no banco (~15 min)
    ```
 
 5. Abra **http://localhost:8000/**.
@@ -137,22 +146,45 @@ flowchart LR
 
 Bom saber:
 
-- A chave **não** entra na imagem: o `docker compose` lê o `.env` só na hora de rodar.
-- Seu histórico (simulados, desempenho, revisão) fica no volume `historico` e sobrevive a parar ou reconstruir o
-  container. Para apagar tudo: `docker compose down -v`.
+- Nem a chave nem a senha do banco entram na imagem: o `docker compose` lê o `.env` só na hora de rodar.
+- O banco (material indexado e histórico de simulados, desempenho e revisão) fica no volume `pgdados` e sobrevive a
+  parar ou reconstruir os containers. Para apagar tudo: `docker compose down -v`.
 - Para parar: `Ctrl+C`, ou `docker compose down` se estiver rodando em segundo plano (`docker compose up -d`).
-- Mudou os PDFs ou o código? Rode `docker compose up --build` de novo.
+- Mudou os PDFs ou o código? Rode `docker compose up --build` de novo: a cada início o container reprocessa só os
+  PDFs que mudaram, então os inícios seguintes levam segundos.
+- O Postgres escuta só em `127.0.0.1:5432`, para os comandos `rag` fora do Docker (veja abaixo).
 - A imagem traz só o que está no repositório: as questões das provas reais (`ProvasEGabaritos/`) ficam de fora.
 
 ## Instalação sem Docker
 
-Você precisa só do [uv](https://docs.astral.sh/uv/), que instala o Python 3.12 sozinho.
+Você precisa do [uv](https://docs.astral.sh/uv/), que instala o Python 3.12 sozinho, e de um **Postgres com a
+extensão pgvector**. O jeito mais simples é subir só o banco pelo compose (precisa do Docker, mas o `rag` roda na sua
+máquina); um Postgres instalado à parte também serve, desde que tenha o pgvector.
 
 ```bash
-uv sync                   # instala as dependências
-cp .env.example .env      # cria o arquivo de configuração
-uv run rag ingest         # prepara o material (a 1ª vez baixa ~470 MB do modelo de embeddings)
+uv sync                          # instala as dependências
+cp .env.example .env             # cria o arquivo de configuração
+# no .env: POSTGRES_SENHA=suasenha e DATABASE_URL=postgresql://rag:suasenha@localhost:5432/rag
+# (na URL, caracteres especiais da senha viram %XX: @ é %40, % é %25)
+docker compose up -d postgres    # só o banco, em segundo plano
+uv run rag ingest                # prepara o material (a 1ª vez baixa ~470 MB do modelo de embeddings)
 ```
+
+Com outro Postgres, aponte `DATABASE_URL` para ele: o `rag ingest` cria a extensão, os schemas e as tabelas.
+
+### Veio de uma versão com SQLite?
+
+Até dezembro de 2026 o material ficava em `data/rag.db` e o histórico em `data/desempenho.db`. Para trazer o
+histórico (simulados, respostas, revisão), as classificações e as questões das provas importadas, rode uma vez,
+depois de configurar o banco:
+
+```bash
+uv run rag migrar-sqlite         # lê data/rag.db e data/desempenho.db; outros caminhos: --rag-db e --desempenho-db
+uv run rag ingest                # documentos e trechos não são copiados: a ingestão refaz
+```
+
+A migração mantém os ids, abre os arquivos `.db` só para leitura (eles não mudam) e se recusa a rodar se o banco já
+tiver histórico, para não duplicar nada. A ordem entre os dois comandos não importa.
 
 ### Chave do LLM (gratuita)
 
@@ -209,8 +241,8 @@ $ uv run rag buscar "ataque man-in-the-middle no Diffie-Hellman" --k 3
 [3] DOC 08, p. 11–12, Tabelas de comparação (0.0280)
 ```
 
-Seu histórico de estudo fica em `data/desempenho.db`. Ele não vai para o git e continua lá mesmo se você reconstruir
-o material.
+Seu histórico de estudo fica no Postgres (schema `estudo`), separado do material (schema `material`). Ele continua lá
+mesmo se você reconstruir o material.
 
 ## Avaliação: o RAG ajuda mesmo?
 
@@ -291,24 +323,44 @@ Como funciona o modo público (`MODO_PUBLICO=true`):
 flowchart LR
     G["push na main<br/>(GitHub)"] --> A["GitHub Actions<br/>monta a imagem"]
     A --> R[("ghcr.io/rafaelborges22/<br/>rag-concurso-ti")]
+    A -- "rag ingest<br/>(DATABASE_URL_INGESTAO)" --> B[("Postgres no Neon")]
     R --> H["Space do Hugging Face<br/>(modo público)"]
+    H -- "só leitura<br/>(rag_publico)" --> B
     H --> V["🌐 visitantes"]
 ```
 
-1. **Imagem pública no GitHub.** A cada push na `main`, o workflow `.github/workflows/imagem.yml` publica a imagem em
+O Space roda um container só, então o banco fica no [Neon](https://neon.tech) (Postgres gerenciado, plano gratuito,
+com pgvector). Dois usuários acessam o banco: o dono do schema, que só o GitHub Actions usa para ingerir o material,
+e o papel `rag_publico`, do site, que lê o material e não grava nada que fique.
+
+1. **Banco no Neon.** Crie um projeto em [console.neon.tech](https://console.neon.tech) e, no *SQL Editor*, rode
+   `CREATE EXTENSION IF NOT EXISTS vector;`. Copie a *connection string* do usuário dono (use o endpoint direto, sem
+   `-pooler` no host) e guarde-a só em lugares seguros: não cole em chats, issues nem commits.
+2. **Segredo de ingestão no GitHub.** Em *GitHub → repositório → Settings → Secrets and variables → Actions*, crie
+   o segredo `DATABASE_URL_INGESTAO` com essa string. A cada push na `main`, depois de publicar a imagem, o workflow
+   roda `rag ingest` no Neon (só os PDFs que mudaram são reprocessados).
+3. **Papel do site.** Na sua máquina, com a senha numa variável de ambiente (nunca na linha de comando) e o
+   `DATABASE_URL` apontando para o Neon com o usuário dono, rode `uv run rag criar-papel-publico --senha-env
+   SENHA_PUBLICO`. Ele cria o papel `rag_publico`: `SELECT` no material e, no histórico, só escritas que o site
+   desfaz em seguida.
+4. **Imagem pública no GitHub.** A cada push na `main`, o workflow `.github/workflows/imagem.yml` publica a imagem em
    `ghcr.io/rafaelborges22/rag-concurso-ti`. Depois da primeira execução, abra o pacote em
    *GitHub → seu perfil → Packages → rag-concurso-ti → Package settings* e mude a visibilidade para **Public**
    (o Hugging Face precisa baixar a imagem sem senha).
-2. **Crie o Space.** Em [huggingface.co/new-space](https://huggingface.co/new-space), escolha **Docker** →
-   *Blank* e o hardware gratuito (*CPU basic*).
-3. **Envie os dois arquivos de `deploy/huggingface/`** (`Dockerfile` e `README.md`) para o repositório do Space,
+5. **Crie o Space.** Em [huggingface.co/new-space](https://huggingface.co/new-space), escolha **Docker** →
+   *Blank* e o hardware gratuito (*CPU basic*). Em *Settings → Variables and secrets*, crie o segredo `DATABASE_URL`
+   com a string do Neon do usuário `rag_publico` (a mesma do passo 1, trocando usuário e senha).
+6. **Envie os dois arquivos de `deploy/huggingface/`** (`Dockerfile` e `README.md`) para o repositório do Space,
    pela página do Space (*Files → Add file → Upload files*) ou com git.
-4. Aguarde o build e abra o endereço do Space. Pronto: quem acessar só precisa colar a própria chave em
-   Configurações.
+7. Aguarde o build e abra o endereço do Space. Pronto: quem acessar só precisa colar a própria chave em
+   Configurações. Para o Space reiniciar sozinho a cada imagem nova, crie no GitHub o segredo `HF_TOKEN` (token do
+   Hugging Face com escrita) e a variável `HF_SPACE` (`usuario/nome-do-space`).
 
 Limites do plano gratuito do Spaces:
 
 - O Space "dorme" depois de um tempo sem visitas; a primeira visita depois disso demora alguns minutos.
+- O Neon gratuito também suspende o banco quando parado; a primeira consulta depois disso leva alguns segundos (o
+  servidor reconecta sozinho).
 - O disco é temporário, mas o modo público não grava nada nele: as conversas do chat ficam no navegador de cada
   visitante.
 
@@ -367,8 +419,8 @@ Para testar localmente, aponte `CONTRIBUICOES_DIR` para uma pasta com contribui�
 ### Testes
 
 ```bash
-uv run pytest                          # testes rápidos (LLM e embeddings falsos)
-uv run pytest -m "slow or not slow"    # inclui a leitura de todos os PDFs
+uv run pytest                          # testes rápidos (LLM e embeddings falsos); precisam do Docker aberto
+uv run pytest -m "slow or not slow"    # inclui a leitura de todos os PDFs e a conferência do ranking
 cd web && npm test                     # testes da interface (Vitest + Testing Library)
 ```
 
@@ -394,12 +446,13 @@ src/rag_concursos/
   classificacao.py          tema de cada questão de prova
   avaliacao.py              avaliação com/sem RAG
   estudo/                   simulados, revisão e desempenho
-  storage/                  bancos SQLite (material e histórico de estudo)
+  storage/                  Postgres (schemas material e estudo) e a migração do SQLite antigo
   api/                      API local (FastAPI), também entrega a interface web
   contribuicoes/            envio de material (vira PR) e leitura do que foi aprovado
   cli.py                    todos os comandos "rag ..."
 provas.yaml                 configuração das provas reais
-Dockerfile                  imagem pronta para rodar (docker-compose.yml sobe com o .env)
+Dockerfile                  imagem pronta para rodar (docker-compose.yml sobe ela e o Postgres com o .env)
+docker/iniciar.sh           entrada do container: ingere (se INGERIR_AO_INICIAR=true) e sobe o servidor
 deploy/huggingface/         arquivos do Space do Hugging Face (modo público)
 deploy/contribuicoes/       arquivos para o repositório privado de contribuições
 contribuicoes-aprovadas/    vazia no git; o build copia para cá o que foi aprovado
@@ -411,5 +464,7 @@ docs/                       explicação didática, avaliação, planos de imple
 ## Privacidade
 
 - `ProvasEGabaritos/` não é versionado: os PDFs têm marca d'água com dados de quem baixou.
-- O `.env` com as chaves de API não é versionado.
+- O `.env` com as chaves de API e a senha do banco não é versionado. As strings de conexão do Neon ficam só nos
+  segredos do GitHub (`DATABASE_URL_INGESTAO`) e do Space (`DATABASE_URL`); a senha nunca aparece em logs nem em
+  mensagens de erro.
 - O material em `Documents/` é de autoria do mantenedor e é publicado junto com o projeto.

@@ -7,10 +7,10 @@ from typer.testing import CliRunner
 
 from rag_concursos.answer import RECUSA, answer_question
 from rag_concursos.config import Settings
-from rag_concursos.index.vector_store import VectorIndex
 from rag_concursos.ingest import ingest_documents
 from rag_concursos.llm.client import LLMError, OpenAICompatClient
 from rag_concursos.storage import db
+from banco_teste import novo_banco
 
 DOC01, DOC08 = "DOC 01 - SQL e SGBDs.pdf", "DOC 08 - Segurança da informação.pdf"
 
@@ -25,31 +25,28 @@ def _docs(tmp_path, docs_dir, nomes):
 
 def test_ingest_com_mudanca_limpa_cache(tmp_path, docs_dir, fake_embedder):
     d = _docs(tmp_path, docs_dir, [DOC01, DOC08])
-    conn = db.connect(":memory:")
-    ingest_documents(d, conn, fake_embedder, tmp_path / "idx")
+    conn = novo_banco()
+    ingest_documents(d, conn, fake_embedder)
     db.cache_put(conn, "k", "v")
-    ingest_documents(d, conn, fake_embedder, tmp_path / "idx")  # nada mudou: cache fica
+    ingest_documents(d, conn, fake_embedder)  # nada mudou: cache fica
     assert db.cache_get(conn, "k") == "v"
     (d / DOC08).unlink()
-    ingest_documents(d, conn, fake_embedder, tmp_path / "idx")
+    ingest_documents(d, conn, fake_embedder)
     assert db.cache_get(conn, "k") is None
 
 
-def test_indice_dessincronizado_e_reconstruido(tmp_path, docs_dir, fake_embedder):
+def test_todo_trecho_ingerido_tem_vetor(tmp_path, docs_dir, fake_embedder):
     d = _docs(tmp_path, docs_dir, [DOC01, DOC08])
-    conn = db.connect(":memory:")
-    ingest_documents(d, conn, fake_embedder, tmp_path / "idx")
-    idx, modelo = VectorIndex.load(tmp_path / "idx")
-    idx.without({i for i in idx.ids if i.startswith("08-")}).save(tmp_path / "idx", modelo)  # simula queda no meio
-    rep = ingest_documents(d, conn, fake_embedder, tmp_path / "idx")
-    assert rep.processados == [1, 8]
-    assert sorted(VectorIndex.load(tmp_path / "idx")[0].ids) == sorted(db.load_chunks(conn))
+    conn = novo_banco()
+    ingest_documents(d, conn, fake_embedder)
+    sem = conn.execute("SELECT count(*) AS n FROM trechos WHERE embedding IS NULL").fetchone()["n"]
+    assert sem == 0 and len(db.load_chunks(conn)) > 0
 
 
 def test_pdf_invalido_nao_derruba_ingestao(tmp_path, docs_dir, fake_embedder):
     d = _docs(tmp_path, docs_dir, [DOC01])
     (d / "DOC 30 - quebrado.pdf").write_bytes(b"isto nao e um pdf")
-    rep = ingest_documents(d, db.connect(":memory:"), fake_embedder, tmp_path / "idx")
+    rep = ingest_documents(d, novo_banco(), fake_embedder)
     assert rep.processados == [1]
     assert len(rep.erros) == 1 and "DOC 30 - quebrado.pdf" in rep.erros[0]
 
@@ -91,11 +88,11 @@ def test_llm_providers_aceita_csv(monkeypatch):
     ("Ver [2–3] e [1].", [2, 3, 1]),
 ])
 def test_formatos_de_citacao(retriever_doc01, fake_llm_cls, texto, esperado):
-    a = answer_question("union all", retriever_doc01, fake_llm_cls([texto]), db.connect(":memory:"))
+    a = answer_question("union all", retriever_doc01, fake_llm_cls([texto]), novo_banco())
     assert [c.n for c in a.citacoes] == esperado and not a.sem_citacao
 
 
 def test_recusa_sem_ponto_e_caixa_diferente(retriever_doc01, fake_llm_cls):
     a = answer_question("bolo", retriever_doc01, fake_llm_cls(["o material não cobre esta pergunta"]),
-                        db.connect(":memory:"))
+                        novo_banco())
     assert a.recusou and not a.sem_citacao

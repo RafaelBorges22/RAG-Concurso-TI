@@ -1,5 +1,6 @@
-# Imagem do RAG Concursos: interface web compilada, dependências instaladas e material já indexado.
-# A chave do LLM NÃO entra na imagem: passe-a ao rodar (docker compose lê o .env).
+# Imagem do RAG Concursos: interface web compilada, dependências, modelo de embeddings e os PDFs do material.
+# O índice fica no Postgres (DATABASE_URL): o container ingere ao iniciar se INGERIR_AO_INICIAR=true.
+# Nem a chave do LLM nem a senha do banco entram na imagem: passe-as ao rodar (docker compose lê o .env).
 
 # 1) Compila a interface web (o Node fica só nesta etapa)
 FROM node:24-slim AS web
@@ -9,7 +10,7 @@ RUN npm ci
 COPY web/ ./
 RUN npm run build
 
-# 2) Python + dependências + ingestão do material
+# 2) Python + dependências + modelo de embeddings + material
 FROM python:3.12-slim
 COPY --from=ghcr.io/astral-sh/uv:0.13.16 /uv /usr/local/bin/uv
 ENV UV_NO_CACHE=1 \
@@ -30,23 +31,26 @@ RUN uv export --frozen --no-dev --no-emit-project --no-hashes > /tmp/todas.txt \
 COPY src/ src/
 RUN uv pip install --system --no-deps .
 
-# Indexa os PDFs na construção: baixa o modelo de embeddings para dentro da imagem e gera data/.
+# Baixa o modelo de embeddings para dentro da imagem (o container roda offline).
+RUN python -c "from sentence_transformers import SentenceTransformer; SentenceTransformer('intfloat/multilingual-e5-small')"
+
+# O material que o `rag ingest` lê ao iniciar (ou no CI, contra o banco público).
 # Contribuições de visitantes já aprovadas: o GitHub Actions copia do repositório privado; localmente fica vazia.
 COPY Documents/ Documents/
 COPY provas.yaml ./
 COPY contribuicoes-aprovadas/ contribuicoes-aprovadas/
 ENV CONTRIBUICOES_DIR=/app/contribuicoes-aprovadas
-RUN rag ingest
 
 COPY --from=web /web/dist web/dist
 
-# Roda sem root; o histórico de estudo fica num volume separado do índice.
+COPY docker/iniciar.sh docker/iniciar.sh
+
+# Roda sem root; os dados ficam todos no Postgres.
 RUN useradd --create-home --uid 1000 rag \
- && mkdir -p /app/historico \
- && chown -R rag:rag /app/data /app/historico
+ && chmod 755 /app/docker/iniciar.sh \
+ && chown -R rag:rag /app/modelos
 USER rag
-ENV HISTORICO_DIR=/app/historico \
-    HF_HUB_OFFLINE=1
-VOLUME ["/app/historico"]
+ENV HF_HUB_OFFLINE=1 \
+    INGERIR_AO_INICIAR=false
 EXPOSE 8000
-CMD ["rag", "servir", "--host", "0.0.0.0", "--port", "8000"]
+ENTRYPOINT ["/app/docker/iniciar.sh"]

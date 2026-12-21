@@ -5,6 +5,35 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 
 
+@pytest.fixture(scope="session", autouse=True)
+def _postgres():
+    import banco_teste
+
+    banco_teste.iniciar()
+    yield
+    banco_teste.encerrar()
+
+
+@pytest.fixture(autouse=True)
+def _bancos_descartaveis():
+    import banco_teste
+
+    banco_teste.limpar()
+    yield
+    from rag_concursos.api.app import fechar_pools
+
+    fechar_pools()  # apps de teste sem `with TestClient(...)` não passam pelo encerramento
+
+
+@pytest.fixture
+def conn():
+    import banco_teste
+
+    c = banco_teste.novo_banco()
+    yield c
+    c.close()
+
+
 @pytest.fixture
 def docs_dir() -> Path:
     return ROOT / "Documents"
@@ -74,9 +103,13 @@ def retriever_doc01(tmp_path, docs_dir, fake_embedder):
     d = tmp_path / "docs01"
     d.mkdir()
     shutil.copy(docs_dir / "DOC 01 - SQL e SGBDs.pdf", d)
-    conn = db.connect(":memory:")
-    ingest_documents(d, conn, fake_embedder, tmp_path / "idx01")
-    return build_retriever(conn, tmp_path / "idx01", fake_embedder)
+    import banco_teste
+
+    conn = banco_teste.novo_banco()
+    ingest_documents(d, conn, fake_embedder)
+    from contextlib import nullcontext
+
+    return build_retriever(lambda: nullcontext(conn), fake_embedder)
 
 
 def questao(id="q1", origem="prova", doc_id=1, banca="FGV", status="ok", gabarito="A",
@@ -98,7 +131,7 @@ def _semear(settings) -> None:
     from rag_concursos.material.models import DocMeta
     from rag_concursos.storage import db
 
-    conn = db.connect(settings.db_path)
+    conn = db.conectar(settings.database_url.get_secret_value())
     db.replace_document(conn, DocMeta(1, "Banco de dados", "A", None, "DOC 01.pdf"), "h1", [],
                         [questao("mat-01-1", origem="material", doc_id=1, banca=None, gabarito="C",
                                  comentario="Comentário sintético")])
@@ -120,6 +153,8 @@ def _semear(settings) -> None:
 def settings(tmp_path):
     from rag_concursos.config import Settings
 
-    s = Settings(data_dir=tmp_path / "data")
+    import banco_teste
+
+    s = Settings(data_dir=tmp_path / "data", database_url=banco_teste.novo_banco_url())
     _semear(s)
     return s

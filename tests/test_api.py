@@ -1,7 +1,6 @@
 """API HTTP de estudo: simulados, respostas, desempenho, revisão e perguntas (só dados sintéticos)."""
 
 import shutil
-import sqlite3
 
 import pytest
 from conftest import FakeEmbedder, FakeLLM, questao
@@ -26,8 +25,8 @@ def _ingerir_doc01(settings: Settings, docs_dir, tmp_path) -> None:
     d = tmp_path / "docs01"
     d.mkdir(exist_ok=True)
     shutil.copy(docs_dir / "DOC 01 - SQL e SGBDs.pdf", d)
-    conn = db.connect(settings.db_path)
-    ingest_documents(d, conn, FakeEmbedder(), settings.index_dir)
+    conn = db.conectar(settings.url_do_banco)
+    ingest_documents(d, conn, FakeEmbedder())
     conn.close()
 
 
@@ -100,7 +99,7 @@ def test_simulado_nunca_traz_anulada_nem_incompleta(cliente):
 
 
 def test_filtros_devolve_prioridade_como_letra(settings):
-    conn = db.connect(settings.db_path)
+    conn = db.conectar(settings.url_do_banco)
     db.replace_document(conn, DocMeta(4, "Discursiva", "A (se houver discursiva)", None, "DOC 04.pdf"),
                         "h4", [], [])
     conn.close()
@@ -215,10 +214,8 @@ def test_get_simulado_inexistente_devolve_404(cliente):
 
 def test_get_simulado_com_questao_removida_do_banco(cliente, settings):
     sim = _criar(cliente, origens=["prova"], quantidade=3)
-    conn = sqlite3.connect(settings.db_path)
-    with conn:
+    with db.conectar(settings.url_do_banco) as conn:
         conn.execute("DELETE FROM questoes WHERE id = 'prv-p1-3'")
-    conn.close()
 
     r = cliente.get(f"/api/simulados/{sim['id']}")
     assert r.status_code == 200
@@ -228,10 +225,8 @@ def test_get_simulado_com_questao_removida_do_banco(cliente, settings):
 
 
 def _mudar_status(settings: Settings, questao_id: str, status: str) -> None:
-    conn = sqlite3.connect(settings.db_path)
-    with conn:
-        conn.execute("UPDATE questoes SET status = ?, gabarito = NULL WHERE id = ?", (status, questao_id))
-    conn.close()
+    with db.conectar(settings.url_do_banco) as conn:
+        conn.execute("UPDATE questoes SET status = %s, gabarito = NULL WHERE id = %s", (status, questao_id))
 
 
 def test_get_simulado_com_questao_respondida_que_virou_incompleta(cliente, settings):
@@ -253,10 +248,8 @@ def test_get_simulado_recalcula_correta_quando_gabarito_muda(cliente, settings):
     sim = _criar(cliente, origens=["prova"], doc_ids=[1], quantidade=1)
     assert [q["id"] for q in sim["questoes"]] == ["prv-p1-1"]  # gabarito "A"
     assert _responder(cliente, "prv-p1-1", "B", sim["id"]).json()["correta"] is False
-    conn = sqlite3.connect(settings.db_path)
-    with conn:
+    with db.conectar(settings.url_do_banco) as conn:
         conn.execute("UPDATE questoes SET gabarito = 'B' WHERE id = 'prv-p1-1'")
-    conn.close()
 
     resposta = cliente.get(f"/api/simulados/{sim['id']}").json()["questoes"][0]["resposta"]
     assert (resposta["alternativa"], resposta["gabarito"], resposta["correta"]) == ("B", "B", True)
@@ -564,8 +557,9 @@ def test_publico_nao_grava_historico(settings):
     assert r.json()["gabarito"] and r.json()["em_revisao"] is False
     # respondida de novo: sem histórico, não há "já respondida"
     assert cliente.post("/api/respostas", json={"questao_id": q["id"], "alternativa": "B"}).status_code == 200
-    assert not settings.desempenho_db.exists()
-    assert not (settings.data_dir / "usuarios").exists()
+    with db.conectar(settings.url_do_banco) as conn:
+        for tabela in ("simulados", "respostas", "revisao"):
+            assert conn.execute(f"SELECT count(*) AS n FROM estudo.{tabela}").fetchone()["n"] == 0
 
 
 @pytest.mark.parametrize("rota", ["/api/desempenho", "/api/revisao", "/api/simulados/1"])
@@ -727,3 +721,99 @@ def test_teto_global_de_envios_por_hora(settings, monkeypatch):
     codigos = [cliente.post("/api/contribuicoes", data=ANOTACAO, headers={"X-Forwarded-For": f"9.9.9.{i}"}).status_code
                for i in range(3)]
     assert codigos == [201, 201, 429]
+
+
+# --- Postgres: pool e site público sem escrita ---
+
+def _contar(settings, *tabelas) -> dict[str, int]:
+    with db.conectar(settings.url_do_banco) as conn:
+        return {t: conn.execute(f"SELECT count(*) AS n FROM {t}").fetchone()["n"] for t in tabelas}
+
+
+TABELAS_ESCRITAS = ("estudo.simulados", "estudo.respostas", "estudo.revisao", "material.cache_respostas")
+
+
+def _fluxo_publico(cliente) -> None:
+    sim = cliente.post("/api/simulados", json={"origens": ["prova"], "quantidade": 2})
+    assert sim.status_code == 201, sim.text
+    q = sim.json()["questoes"][0]["id"]
+    assert cliente.post("/api/respostas", json={"questao_id": q, "alternativa": "B"}).status_code == 200
+    r = cliente.post("/api/perguntar", json={"pergunta": "union all"}, headers=_cabecalhos())
+    assert r.status_code == 200, r.text
+
+
+def test_publico_nao_grava_nada_no_banco(settings, docs_dir, tmp_path):
+    _ingerir_doc01(settings, docs_dir, tmp_path)
+    _fluxo_publico(_cliente_publico(settings))
+    assert set(_contar(settings, *TABELAS_ESCRITAS).values()) == {0}
+
+
+def test_publico_funciona_com_papel_somente_leitura(settings, docs_dir, tmp_path, monkeypatch):
+    import psycopg
+    from typer.testing import CliRunner
+
+    from rag_concursos import cli
+
+    _ingerir_doc01(settings, docs_dir, tmp_path)
+    monkeypatch.setenv("DATABASE_URL", settings.url_do_banco)
+    monkeypatch.setenv("SENHA_PUBLICA", "senha-publica-1")
+    r = CliRunner().invoke(cli.app, ["criar-papel-publico", "--senha-env", "SENHA_PUBLICA"])
+    assert r.exit_code == 0, r.output
+    assert "senha-publica-1" not in r.output
+    url = psycopg.conninfo.make_conninfo(settings.url_do_banco, user="rag_publico", password="senha-publica-1")
+    from pydantic import SecretStr
+
+    publico = settings.model_copy(update={"database_url": SecretStr(url)})
+    _fluxo_publico(_cliente_publico(publico))
+    with psycopg.connect(url) as c, pytest.raises(psycopg.errors.InsufficientPrivilege):
+        c.execute("INSERT INTO material.cache_respostas (chave, valor) VALUES ('k', 'v')")
+    assert set(_contar(settings, *TABELAS_ESCRITAS).values()) == {0}
+
+
+def test_pool_reconecta_depois_de_queda(settings):
+    cliente = _cliente(settings)
+    with cliente:
+        assert cliente.get("/api/filtros").status_code == 200
+        with db.conectar(settings.url_do_banco) as c:
+            c.execute("SELECT pg_terminate_backend(pid) FROM pg_stat_activity"
+                      " WHERE datname = current_database() AND pid <> pg_backend_pid()")
+        assert cliente.get("/api/filtros").status_code == 200
+
+
+@pytest.fixture
+def pool_pequeno(monkeypatch):
+    """Pool de uma conexão só e espera curta: expõe quem segura conexão enquanto pede outra."""
+    from psycopg_pool import ConnectionPool
+
+    from rag_concursos.api import app as modulo
+
+    class PoolPequeno(ConnectionPool):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **{**kwargs, "min_size": 1, "max_size": 1, "timeout": 2})
+
+    monkeypatch.setattr(modulo, "ConnectionPool", PoolPequeno)
+
+
+def test_perguntar_nao_segura_conexao_durante_busca_e_llm(settings, docs_dir, tmp_path, pool_pequeno):
+    _ingerir_doc01(settings, docs_dir, tmp_path)
+    r = _cliente(settings, FakeLLM(["Resposta [1]."])).post(
+        "/api/perguntar", json={"pergunta": "O que é uma chave primária?"})
+    assert r.status_code == 200, r.text
+    assert r.json()["texto"] == "Resposta [1]."
+
+
+def test_banco_fora_do_ar_devolve_503_sem_senha(pool_pequeno, caplog):
+    s = Settings(database_url="postgresql://rag:SEGREDO123@127.0.0.1:1/rag?connect_timeout=1")
+    cliente = TestClient(create_app(s, embedder_factory=lambda s: FakeEmbedder(),
+                                    llm_factory=lambda s: FakeLLM([])), raise_server_exceptions=False)
+    r = cliente.get("/api/filtros")
+    assert r.status_code == 503
+    assert "Banco de dados indisponível" in r.json()["detail"]
+    assert "SEGREDO123" not in r.text and "SEGREDO123" not in caplog.text
+
+
+def test_url_malformada_nao_sobe_a_api_nem_mostra_a_senha(caplog):
+    s = Settings(database_url="postgresql://rag:ab%zzSEGREDO@127.0.0.1:1/rag")
+    with pytest.raises(db.BancoIndisponivel) as erro:
+        create_app(s, embedder_factory=lambda s: FakeEmbedder(), llm_factory=lambda s: FakeLLM([]))
+    assert "SEGREDO" not in str(erro.value) and "SEGREDO" not in caplog.text

@@ -1,21 +1,13 @@
-import sqlite3
-
+import psycopg
 import pytest
+from banco_teste import novo_banco_url
 
-from rag_concursos.config import Settings
 from rag_concursos.storage.desempenho_db import (
-    agora_iso, carregar_simulado, connect, criar_simulado, inserir_resposta, listar_respostas,
+    agora_iso, carregar_simulado, criar_simulado, inserir_resposta, listar_respostas,
     listar_simulados, revisao_get, revisao_listar, revisao_remover, revisao_set,
 )
 
 T = "2026-12-17T10:00:00+00:00"
-
-
-@pytest.fixture
-def conn(tmp_path):
-    c = connect(tmp_path / "desempenho.db")
-    yield c
-    c.close()
 
 
 def test_criar_e_carregar_simulado_preserva_ordem_e_filtros(conn):
@@ -31,7 +23,7 @@ def test_carregar_simulado_inexistente_e_none(conn):
 
 def test_respostas_por_simulado_e_todas(conn):
     sid = criar_simulado(conn, {}, ["a", "b"], T)
-    with conn:
+    with conn.transaction():
         inserir_resposta(conn, sid, "a", "A", True, T)
         inserir_resposta(conn, sid, "b", "B", False, T)
         inserir_resposta(conn, None, "c", "C", True, T)
@@ -45,7 +37,7 @@ def test_respostas_por_simulado_e_todas(conn):
 def test_resposta_duplicada_no_mesmo_simulado_levanta_integrity_error(conn):
     sid = criar_simulado(conn, {}, ["a"], T)
     inserir_resposta(conn, sid, "a", "A", True, T)
-    with pytest.raises(sqlite3.IntegrityError):
+    with pytest.raises(psycopg.errors.UniqueViolation):
         inserir_resposta(conn, sid, "a", "B", False, T)
 
 
@@ -57,30 +49,32 @@ def test_respostas_avulsas_podem_repetir_a_questao(conn):
 
 def test_revisao_set_get_remover_listar(conn):
     assert revisao_get(conn, "x") is None
-    with conn:
+    with conn.transaction():
         revisao_set(conn, "y", 1, "2026-12-17T12:00:00+00:00")
         revisao_set(conn, "x", 0, "2026-12-17T11:00:00+00:00")
         revisao_set(conn, "y", 1, "2026-12-17T12:00:00+00:00")
     assert revisao_get(conn, "x") == 0
     assert [(r.questao_id, r.acertos_seguidos) for r in revisao_listar(conn)] == [("x", 0), ("y", 1)]
-    with conn:
+    with conn.transaction():
         revisao_remover(conn, "x")
     assert revisao_get(conn, "x") is None
     assert [r.questao_id for r in revisao_listar(conn)] == ["y"]
 
 
-def test_sem_commit_nada_persiste(conn):
-    inserir_resposta(conn, None, "a", "A", True, T)
-    conn.rollback()
+def test_transacao_desfeita_nada_persiste(conn):
+    with conn.transaction(force_rollback=True):
+        inserir_resposta(conn, None, "a", "A", True, T)
     assert listar_respostas(conn) == []
 
 
-def test_reabrir_banco_mantem_dados(tmp_path):
-    caminho = tmp_path / "sub" / "d.db"
-    c = connect(caminho)
+def test_reabrir_banco_mantem_dados():
+    from rag_concursos.storage import db
+
+    url = novo_banco_url()
+    c = db.conectar(url)
     sid = criar_simulado(c, {"k": 1}, ["a"], T)
     c.close()
-    c2 = connect(caminho)
+    c2 = db.conectar(url)
     assert carregar_simulado(c2, sid).questao_ids == ["a"]
     c2.close()
 
@@ -89,5 +83,8 @@ def test_agora_iso_e_utc_em_segundos():
     assert agora_iso().endswith("+00:00") and "." not in agora_iso()
 
 
-def test_settings_desempenho_db(tmp_path):
-    assert Settings(data_dir=tmp_path).desempenho_db == tmp_path / "desempenho.db"
+
+def test_ids_de_simulado_vem_da_sequencia(conn):
+    a = criar_simulado(conn, {}, ["x"], T)
+    b = criar_simulado(conn, {}, ["y"], T)
+    assert b > a

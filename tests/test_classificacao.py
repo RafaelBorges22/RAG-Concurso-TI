@@ -6,12 +6,13 @@ from rag_concursos.classificacao import classificar_pendentes
 from rag_concursos.llm.client import LLMUnavailable
 from rag_concursos.material.models import DocMeta, Question
 from rag_concursos.storage import db
+from banco_teste import novo_banco
 
 
 def _conn(n=3, incompletas=()):
-    conn = db.connect(":memory:")
+    conn = novo_banco()
     for i, tema in ((1, "SQL"), (2, "Redes")):
-        conn.execute("INSERT INTO documentos VALUES (?, ?, 'A', NULL, 'x.pdf', 'h')", (i, tema))
+        conn.execute("INSERT INTO documentos VALUES (%s, %s, 'A', NULL, 'x.pdf', 'h')", (i, tema))
     conn.commit()
     qs = [
         Question(f"prv-p1-{i:02d}", "prova", None, "FGV", None, None, f"Enunciado sintético {i}",
@@ -100,8 +101,7 @@ def test_limite(fake_llm_cls):
 
 def test_sem_documentos_falha_antes_do_llm(fake_llm_cls):
     conn, _ = _conn(1)
-    with conn:
-        conn.execute("DELETE FROM documentos")
+    conn.execute("DELETE FROM documentos")
     llm = fake_llm_cls([_r(1)])
     with pytest.raises(ValueError, match="rag ingest"):
         classificar_pendentes(conn, llm, "m")

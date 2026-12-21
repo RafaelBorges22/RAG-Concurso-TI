@@ -1,5 +1,7 @@
 """Linha de comando: rag ingest | buscar | perguntar | importar-provas | classificar | avaliar | simulado | desempenho | servir."""
 
+from contextlib import nullcontext
+import os
 import random
 import re
 import sys
@@ -8,6 +10,7 @@ from pathlib import Path
 from typing import Annotated, Optional
 
 import typer
+from psycopg import sql as psql
 from pypdf.errors import PyPdfError
 
 from rag_concursos.answer import answer_question
@@ -26,6 +29,7 @@ from rag_concursos.provas.config import load_provas
 from rag_concursos.provas.importador import importar_prova
 from rag_concursos.storage import db
 from rag_concursos.storage import desempenho_db as ddb
+from rag_concursos.storage.migrar_sqlite import MigracaoRecusada, migrar
 from rag_concursos.texto import normalizar
 
 app = typer.Typer(help="RAG de estudo para concursos de TI.", no_args_is_help=True)
@@ -61,6 +65,16 @@ def _erro(msg: str) -> typer.Exit:
     return typer.Exit(2)
 
 
+def _banco(s: Settings) -> db.Conexao:
+    """Conecta e cria o que faltar no banco; sem banco, mensagem de erro (sem a senha) em vez de traceback."""
+    try:
+        conn = db.conectar(s.url_do_banco)
+        db.preparar(conn)
+    except db.BancoIndisponivel as e:
+        raise _erro(f"{e} Confira DATABASE_URL e se o Postgres está no ar (docker compose up -d postgres).")
+    return conn
+
+
 def _validar_secoes(secoes: list[str] | None) -> None:
     validas = ("Introdução",) + SECOES
     conhecidas = {normalizar(v) for v in validas}
@@ -74,8 +88,8 @@ def ingest() -> None:
     """Lê os PDFs de Documents/ e atualiza o banco e o índice."""
     _utf8()
     s = Settings()
-    conn = db.connect(s.db_path)
-    rep = ingest_documents(s.docs_dir, conn, make_embedder(s), s.index_dir, contribuicoes_dir=s.contribuicoes_dir)
+    conn = _banco(s)
+    rep = ingest_documents(s.docs_dir, conn, make_embedder(s), contribuicoes_dir=s.contribuicoes_dir)
     for erro in rep.erros:
         typer.secho(f"Erro ao ler {erro}", fg=typer.colors.RED)
     trechos = len(db.load_chunks(conn))
@@ -92,7 +106,8 @@ def buscar(pergunta: str, doc: DocOpt = None, secao: SecaoOpt = None,
     _validar_secoes(secao)
     s = Settings()
     try:
-        retriever = build_retriever(db.connect(s.db_path), s.index_dir, make_embedder(s))
+        conn = _banco(s)
+        retriever = build_retriever(lambda: nullcontext(conn), make_embedder(s))
     except RuntimeError as e:
         raise _erro(str(e))
     hits = retriever.search(pergunta, k=k, doc_ids=doc, secoes=secao)
@@ -110,9 +125,9 @@ def perguntar(pergunta: str, doc: DocOpt = None, secao: SecaoOpt = None) -> None
     _utf8()
     _validar_secoes(secao)
     s = Settings()
-    conn = db.connect(s.db_path)
+    conn = _banco(s)
     try:
-        retriever = build_retriever(conn, s.index_dir, make_embedder(s))
+        retriever = build_retriever(lambda: nullcontext(conn), make_embedder(s))
         llm = make_llm(s)
         resposta = answer_question(pergunta, retriever, llm, conn, k=s.top_k, doc_ids=doc, secoes=secao)
     except (RuntimeError, LLMUnavailable) as e:
@@ -142,7 +157,7 @@ def importar_provas(prova: Annotated[Optional[str], typer.Option("--prova", help
         if not configs:
             validos = ", ".join(c.id for c in load_provas(s.provas_config))
             raise _erro(f"Prova desconhecida: {prova!r}. Use uma destas: {validos}")
-    conn = db.connect(s.db_path)
+    conn = _banco(s)
     falhou = False
     for cfg in configs:
         try:
@@ -164,7 +179,7 @@ def classificar(limite: Annotated[Optional[int], typer.Option("--limite", help="
     """Classifica as questões de prova no tema (DOC) com o LLM; retoma de onde parou."""
     _utf8()
     s = Settings()
-    conn = db.connect(s.db_path)
+    conn = _banco(s)
     try:
         llm = make_llm(s)
     except LLMUnavailable as e:
@@ -188,9 +203,9 @@ def avaliar_cmd(limite: Annotated[Optional[int], typer.Option("--limite", help="
     """Mede recuperação e acerto com/sem RAG nas provas e no material; retoma de onde parou."""
     _utf8()
     s = Settings()
-    conn = db.connect(s.db_path)
+    conn = _banco(s)
     try:
-        retriever = build_retriever(conn, s.index_dir, make_embedder(s))
+        retriever = build_retriever(lambda: nullcontext(conn), make_embedder(s))
         llm = make_llm(s)
     except (RuntimeError, LLMUnavailable) as e:
         raise _erro(str(e))
@@ -236,14 +251,12 @@ def simulado(
         if o not in ORIGENS:
             raise _erro(f"Origem desconhecida: {o!r}. Use uma destas: " + ", ".join(ORIGENS))
     s = Settings()
-    if not s.db_path.exists():
-        raise _erro(BANCO_VAZIO)
-    conn = db.connect(s.db_path)
+    conn = _banco(s)
     questoes, temas = db.load_questions(conn), db.load_temas(conn)
     conn.close()
     if not questoes:
         raise _erro(BANCO_VAZIO)
-    conn_d = ddb.connect(s.desempenho_db)
+    conn_d = _banco(s)
     if revisao and not questoes_em_revisao(conn_d, {q.id: q for q in questoes}):
         typer.echo("Sua lista de revisão está vazia.")
         return
@@ -289,15 +302,15 @@ def desempenho() -> None:
     """Acerto por tema e banca, foco sugerido e questões em revisão."""
     _utf8()
     s = Settings()
-    conn_d = ddb.connect(s.desempenho_db)
+    conn_d = _banco(s)
     respostas = ddb.listar_respostas(conn_d)
     if not respostas:
         typer.echo("Nenhuma resposta registrada ainda.")
         return
-    if not s.db_path.exists():
-        raise _erro(BANCO_VAZIO)
-    conn = db.connect(s.db_path)
+    conn = _banco(s)
     questoes = {q.id: q for q in db.load_questions(conn)}
+    if not questoes:
+        raise _erro(BANCO_VAZIO)
     d = calcular(respostas, ddb.listar_simulados(conn_d), questoes, db.load_temas(conn))
     if d.respondidas == 0:
         typer.echo("Nenhuma resposta registrada para as questões atuais do banco.")
@@ -325,6 +338,65 @@ def desempenho() -> None:
     typer.echo(f"\nEm revisão: {len(questoes_em_revisao(conn_d, questoes))} questões")
 
 
+PAPEL_PUBLICO = "rag_publico"
+
+
+@app.command("criar-papel-publico")
+def criar_papel_publico(
+    senha_env: Annotated[str, typer.Option("--senha-env", help="Variável de ambiente com a senha do papel.")],
+) -> None:
+    """Cria (ou troca a senha de) `rag_publico`: só lê o material; no estudo, só transações que o site desfaz."""
+    _utf8()
+    senha = os.environ.get(senha_env, "")
+    if len(senha) < 12:
+        raise _erro(f"Defina a variável {senha_env} com uma senha de pelo menos 12 caracteres.")
+    s = Settings()
+    conn = _banco(s)
+    papel = psql.Identifier(PAPEL_PUBLICO)
+    with conn.transaction():
+        existe = conn.execute("SELECT 1 FROM pg_roles WHERE rolname = %s", (PAPEL_PUBLICO,)).fetchone()
+        acao = "ALTER" if existe else "CREATE"
+        conn.execute(psql.SQL(acao + " ROLE {} LOGIN PASSWORD {}").format(papel, psql.Literal(senha)))
+        banco = conn.execute("SELECT current_database() AS b").fetchone()["b"]
+        for comando in (
+            "GRANT CONNECT ON DATABASE {banco} TO {papel}",
+            "GRANT USAGE ON SCHEMA material, estudo TO {papel}",
+            "GRANT SELECT ON ALL TABLES IN SCHEMA material TO {papel}",
+            "GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA estudo TO {papel}",
+            "GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA estudo TO {papel}",
+            "ALTER DEFAULT PRIVILEGES IN SCHEMA material GRANT SELECT ON TABLES TO {papel}",
+        ):
+            conn.execute(psql.SQL(comando).format(banco=psql.Identifier(banco), papel=papel))
+    typer.echo(f"Papel {PAPEL_PUBLICO} pronto. Use-o no DATABASE_URL do site público (a senha não é mostrada).")
+
+
+@app.command("migrar-sqlite")
+def migrar_sqlite(
+    rag_db: Annotated[Optional[Path], typer.Option("--rag-db", help="rag.db antigo (padrão: DATA_DIR/rag.db).")] = None,
+    desempenho_db: Annotated[Optional[Path], typer.Option(
+        "--desempenho-db", help="desempenho.db antigo (padrão: DATA_DIR/desempenho.db).")] = None,
+) -> None:
+    """Traz do SQLite antigo o histórico de estudo, as classificações e as provas importadas (os .db não mudam)."""
+    _utf8()
+    s = Settings()
+    rag_db = rag_db or s.data_dir / "rag.db"
+    desempenho_db = desempenho_db or s.data_dir / "desempenho.db"
+    if not rag_db.is_file() and not desempenho_db.is_file():
+        raise _erro(f"Nenhum arquivo para migrar: {rag_db} e {desempenho_db} não existem.")
+    conn = _banco(s)
+    try:
+        contagens = migrar(rag_db, desempenho_db, conn)
+    except MigracaoRecusada:
+        raise _erro("O banco já tem histórico de estudo; a migração não roda de novo para não duplicar nada.")
+    finally:
+        conn.close()
+    for p in (rag_db, desempenho_db):
+        if not p.is_file():
+            typer.echo(f"{p} não existe: essa parte foi pulada.")
+    for tabela, n in contagens.items():
+        typer.echo(f"{tabela}: {n}")
+
+
 @app.command()
 def servir(host: Annotated[str, typer.Option(help="Endereço de escuta.")] = "127.0.0.1",
            port: Annotated[int, typer.Option(help="Porta.")] = 8000) -> None:
@@ -342,4 +414,8 @@ def servir(host: Annotated[str, typer.Option(help="Endereço de escuta.")] = "12
     if settings.modo_publico:
         typer.echo("Modo público: cada visitante usa a própria chave de API e tem o próprio histórico.")
     # O IP real do visitante é lido do X-Forwarded-For pela própria API (PROXIES_CONFIAVEIS), não pelo uvicorn.
-    uvicorn.run(create_app(settings, aquecer=True), host=host, port=port)
+    try:
+        app_ = create_app(settings, aquecer=True)
+    except db.BancoIndisponivel as e:
+        raise _erro(str(e))
+    uvicorn.run(app_, host=host, port=port)

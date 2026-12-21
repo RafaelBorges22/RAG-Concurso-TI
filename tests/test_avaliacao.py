@@ -5,6 +5,7 @@ from rag_concursos.avaliacao import (acertou, avaliar, consulta_da_questao, extr
 from rag_concursos.llm.client import LLMUnavailable
 from rag_concursos.material.models import Question
 from rag_concursos.storage import db
+from banco_teste import novo_banco
 
 ALTS = {"A": "um", "B": "dois", "C": "três", "D": "quatro", "E": "cinco"}
 
@@ -15,11 +16,11 @@ def _q(id_, origem="prova", doc_id=None, banca="FGV", gab="A", status="ok", alts
 
 
 def _conn(provas=(), materiais=(), classif=None):
-    conn = db.connect(":memory:")
+    conn = novo_banco()
+    conn.execute("DELETE FROM questoes")  # o banco de teste é um só: tira as questões do DOC ingerido pela fixture
     db.replace_prova_questions(conn, "p", list(provas))
-    with conn:
-        conn.executemany("INSERT INTO questoes VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                         [db._linha_questao(q) for q in materiais])
+    with conn.cursor() as cur:
+        cur.executemany(db._INSERIR_QUESTAO, [db._linha_questao(q) for q in materiais])
     for qid, doc in (classif or {}).items():
         db.save_classificacao(conn, qid, doc, "alta", "m")
     return conn
@@ -236,7 +237,7 @@ def test_sem_questoes_renderiza(retriever_doc01, fake_llm_cls):
 
 
 def test_lote_cache_sobrevive_ao_cache_clear():
-    conn = db.connect(":memory:")
+    conn = novo_banco()
     db.lote_put(conn, "k", "A")
     db.cache_clear(conn)
     assert db.lote_get(conn, "k") == "A" and db.lote_get(conn, "x") is None

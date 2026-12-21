@@ -1,9 +1,12 @@
+import os
 import shutil
 
 import pytest
 from typer.testing import CliRunner
 
+from rag_concursos.storage import db
 from rag_concursos import cli
+from banco_teste import novo_banco_url
 
 runner = CliRunner()
 
@@ -15,6 +18,7 @@ def ambiente(tmp_path, docs_dir, monkeypatch, fake_embedder):
     shutil.copy(docs_dir / "DOC 01 - SQL e SGBDs.pdf", d)
     monkeypatch.setenv("DOCS_DIR", str(d))
     monkeypatch.setenv("DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setenv("DATABASE_URL", novo_banco_url())
     monkeypatch.chdir(tmp_path)  # evita ler o .env real
     monkeypatch.setattr(cli, "make_embedder", lambda settings: fake_embedder)
     return tmp_path
@@ -138,7 +142,7 @@ def test_classificar_sem_documentos_sai_2_sem_llm(ambiente, monkeypatch, fake_ll
     from rag_concursos.material.models import Question
     from rag_concursos.storage import db
 
-    conn = db.connect(ambiente / "data" / "rag.db")
+    conn = db.conectar(os.environ["DATABASE_URL"])
     db.replace_prova_questions(conn, "p", [
         Question("prv-p-01", "prova", None, None, None, None, "E?", {"A": "a"}, "A", None, "ok", [])])
     conn.close()
@@ -166,9 +170,8 @@ def test_classificar_interrompido_sai_2(ambiente, monkeypatch, fake_llm_cls):
     from rag_concursos.material.models import Question
     from rag_concursos.storage import db
 
-    conn = db.connect(ambiente / "data" / "rag.db")
+    conn = db.conectar(os.environ["DATABASE_URL"])
     conn.execute("INSERT INTO documentos VALUES (1, 'SQL', 'A', NULL, 'x.pdf', 'h')")
-    conn.commit()
     db.replace_prova_questions(conn, "p", [
         Question("prv-p-01", "prova", None, None, None, None, "E?", {"A": "a"}, "A", None, "ok", [])])
     conn.close()
@@ -185,7 +188,7 @@ def _prepara_avaliacao(ambiente):
     from rag_concursos.storage import db
 
     assert runner.invoke(cli.app, ["ingest"]).exit_code == 0
-    conn = db.connect(ambiente / "data" / "rag.db")
+    conn = db.conectar(os.environ["DATABASE_URL"])
     db.replace_prova_questions(conn, "p", [
         Question("prv-p-01", "prova", None, "FGV", None, None, "E sintético?", {"A": "a", "B": "b"}, "A",
                  None, "ok", [])])
@@ -222,9 +225,8 @@ def _semear(ambiente, questoes, classificar=None):
     """Grava questões sintéticas em rag.db (e, opcionalmente, `{id: doc_id}` como classificação)."""
     from rag_concursos.storage import db
 
-    conn = db.connect(ambiente / "data" / "rag.db")
-    conn.execute("INSERT OR IGNORE INTO documentos VALUES (1, 'SQL', 'A (se houver discursiva)', NULL, 'x.pdf', 'h')")
-    conn.commit()
+    conn = db.conectar(os.environ["DATABASE_URL"])
+    conn.execute("INSERT INTO documentos VALUES (1, 'SQL', 'A (se houver discursiva)', NULL, 'x.pdf', 'h') ON CONFLICT DO NOTHING")
     db.replace_prova_questions(conn, "p", questoes)
     for qid, doc in (classificar or {}).items():
         db.save_classificacao(conn, qid, doc, "alta", "m")
@@ -234,7 +236,7 @@ def _semear(ambiente, questoes, classificar=None):
 def _respostas(ambiente):
     from rag_concursos.storage import desempenho_db as ddb
 
-    conn = ddb.connect(ambiente / "data" / "desempenho.db")
+    conn = db.conectar(os.environ["DATABASE_URL"])
     try:
         return ddb.listar_respostas(conn)
     finally:
@@ -311,9 +313,8 @@ def test_simulado_revisao_usa_a_lista_de_revisao(ambiente):
     from rag_concursos.storage import desempenho_db as ddb
 
     _semear(ambiente, [_q(1), _q(2)])
-    conn = ddb.connect(ambiente / "data" / "desempenho.db")
+    conn = db.conectar(os.environ["DATABASE_URL"])
     ddb.revisao_set(conn, "prv-p-02", 0, ddb.agora_iso())
-    conn.commit()
     conn.close()
     r = runner.invoke(cli.app, ["simulado", "--revisao"], input="A\n")
     assert r.exit_code == 0, r.output
@@ -344,27 +345,25 @@ def test_desempenho_com_respostas_de_questoes_removidas_nao_quebra(ambiente):
     from rag_concursos.storage import desempenho_db as ddb
 
     _semear(ambiente, [_q(1)])
-    conn = ddb.connect(ambiente / "data" / "desempenho.db")
+    conn = db.conectar(os.environ["DATABASE_URL"])
     ddb.inserir_resposta(conn, None, "prv-p-99", "A", True, ddb.agora_iso())
-    conn.commit()
     conn.close()
     r = runner.invoke(cli.app, ["desempenho"])
     assert r.exit_code == 0, r.output
     assert "Nenhuma resposta registrada para as questões atuais do banco." in r.output
 
 
-def test_desempenho_sem_banco_de_questoes_da_erro_e_nao_cria_arquivo(ambiente):
+def test_desempenho_sem_banco_de_questoes_da_erro(ambiente):
     from rag_concursos.storage import desempenho_db as ddb
 
     (ambiente / "data").mkdir()
-    conn = ddb.connect(ambiente / "data" / "desempenho.db")
+    conn = db.conectar(os.environ["DATABASE_URL"])
     ddb.inserir_resposta(conn, None, "prv-p-01", "A", True, ddb.agora_iso())
-    conn.commit()
     conn.close()
     r = runner.invoke(cli.app, ["desempenho"])
     assert r.exit_code == 2
     assert "rag ingest" in r.output and "rag importar-provas" in r.output
-    assert not (ambiente / "data" / "rag.db").exists()
+
 
 
 def test_desempenho_sem_respostas(ambiente):
@@ -378,11 +377,10 @@ def test_desempenho_mostra_tema_banca_e_foco(ambiente):
 
     qs = [_q(n) for n in range(1, 7)]
     _semear(ambiente, qs, classificar={q.id: 1 for q in qs})
-    conn = ddb.connect(ambiente / "data" / "desempenho.db")
+    conn = db.conectar(os.environ["DATABASE_URL"])
     for i, q in enumerate(qs):
         ddb.inserir_resposta(conn, None, q.id, "A" if i < 2 else "B", i < 2, ddb.agora_iso())
     ddb.revisao_set(conn, qs[5].id, 0, ddb.agora_iso())
-    conn.commit()
     conn.close()
     r = runner.invoke(cli.app, ["desempenho"])
     assert r.exit_code == 0, r.output
@@ -447,3 +445,10 @@ def test_servir_avisa_sem_build(ambiente, monkeypatch):
     assert "npm run build" in r.output
     assert "Interface web: http://" not in r.output
     assert chamadas == [{"host": "127.0.0.1", "port": 8000}]
+
+
+def test_servir_com_url_malformada_sai_2_sem_senha(monkeypatch):
+    monkeypatch.setenv("DATABASE_URL", "postgresql://rag:ab%zzSEGREDO@127.0.0.1:1/rag")
+    r = CliRunner().invoke(cli.app, ["servir"])
+    assert r.exit_code == 2
+    assert "DATABASE_URL inválida" in r.output and "SEGREDO" not in r.output

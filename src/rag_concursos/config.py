@@ -4,7 +4,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Annotated
 
-from pydantic import field_validator
+from pydantic import SecretStr, field_validator
 
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
@@ -24,8 +24,8 @@ class Settings(BaseSettings):
     groq_model: str | None = None
     top_k: int = 5
     web_dir: Path = Path("web/dist")
-    # Pasta do histórico de estudo; vazia = DATA_DIR. No Docker fica num volume, separada do índice da imagem.
-    historico_dir: Path | None = None
+    # Postgres com pgvector (material, caches e histórico de estudo). SecretStr: a senha não aparece em repr nem log.
+    database_url: SecretStr = SecretStr("postgresql://rag:rag@localhost:5432/rag")
     # Contribuições aprovadas (clone do repositório de contribuições); vazia = sem contribuições.
     contribuicoes_dir: Path | None = None
     # Envio de contribuições pelo site: repositório privado (dono/nome) e token só dele. Sem os dois, desligado.
@@ -52,16 +52,9 @@ class Settings(BaseSettings):
         return v
 
     @property
-    def db_path(self) -> Path:
-        return self.data_dir / "rag.db"
+    def url_do_banco(self) -> str:
+        return self.database_url.get_secret_value()
 
-    @property
-    def desempenho_db(self) -> Path:
-        return (self.historico_dir or self.data_dir) / "desempenho.db"
-
-    @property
-    def index_dir(self) -> Path:
-        return self.data_dir / "index"
 
 
 @lru_cache
