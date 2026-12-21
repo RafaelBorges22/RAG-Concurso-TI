@@ -10,6 +10,7 @@ import threading
 import weakref
 from datetime import datetime, timezone
 import time
+import hmac
 import secrets
 
 import httpx
@@ -189,6 +190,25 @@ class _PortaoDeEnvio:
             pass
         if estourou:
             await grande(scope, receive, send)
+
+
+class _ExigeSegredo:
+    """Recusa (403) toda requisição sem o cabeçalho X-Segredo-Origem certo: só o Worker da frente o conhece.
+
+    Sem isso, quem chamasse a URL do Lambda direto poderia escrever o X-Forwarded-For que quisesse e escapar do limite
+    por IP. A comparação é em tempo constante e o segredo nunca volta na resposta.
+    """
+
+    def __init__(self, app, segredo: str):
+        self.app, self.segredo = app, segredo.encode()
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] == "http":
+            recebido = dict(scope["headers"]).get(b"x-segredo-origem", b"")
+            if not hmac.compare_digest(recebido, self.segredo):
+                await JSONResponse({"detail": "Acesso direto não permitido."}, status_code=403)(scope, receive, send)
+                return
+        await self.app(scope, receive, send)
 
 
 class _Limite:
@@ -478,6 +498,8 @@ def create_app(settings: Settings, embedder_factory: Callable[[Settings], Embedd
                               "ultima_tentativa": row.ultima_tentativa} for q, row in fila]}
 
     limite = _Limite(settings.limite_perguntas_por_minuto)
+    # Teto global da chave do dono: trocar de IP (ou falsificá-lo) não aumenta o total.
+    limite_site = _Limite(settings.limite_chave_do_site_por_hora, janela_s=3600)
     limite_envios = _Limite(3, janela_s=3600)
     limite_envios_total = _Limite(ENVIOS_POR_HORA_NO_TOTAL, janela_s=3600)
     publicando = threading.BoundedSemaphore(ENVIOS_SIMULTANEOS)
@@ -573,6 +595,8 @@ def create_app(settings: Settings, embedder_factory: Callable[[Settings], Embedd
             retriever = recursos.retriever()
         except RuntimeError as e:
             raise HTTPException(503, str(e)) from e
+        if settings.modo_publico and not x_llm_chave and chave_do_site and not limite_site.permitir("site"):
+            raise HTTPException(503, _COTA_DO_SITE)
         try:
             llm = _llm_da_requisicao(x_llm_provedor, x_llm_chave, x_llm_modelo)
             # `pool.connection` (e não uma conexão aberta): o cache pega conexões curtas e solta antes da busca e do
@@ -596,6 +620,9 @@ def create_app(settings: Settings, embedder_factory: Callable[[Settings], Embedd
                 "citacoes": [{"n": c.n, "fonte": c.label(), "doc_id": c.doc_id, "tema": c.tema}
                              for c in resposta.citacoes]}
 
+    if settings.modo_publico and settings.segredo_origem:
+        # Por último: é o primeiro a rodar.
+        app.add_middleware(_ExigeSegredo, segredo=settings.segredo_origem.get_secret_value())
     _servir_spa(app, settings.web_dir)
     return app
 

@@ -47,10 +47,11 @@ COPY docker/iniciar.sh docker/iniciar.sh
 
 # AWS Lambda Web Adapter: no Lambda, repassa cada invocação ao servidor da porta 8000 (o mesmo do compose). Fora do
 # Lambda o arquivo fica parado e não faz nada. ASYNC_INIT: o início (importar torch etc.) pode passar dos 10 s do Lambda.
+# Prontidão por TCP (porta aberta): com SEGREDO_ORIGEM, um GET sem o segredo levaria 403.
 COPY --from=public.ecr.aws/awsguru/aws-lambda-adapter:1.1.0@sha256:17cfd08eff1dfea3f6a9a1e9c65fdac80aa4919b6085e746615530f43f57d2f1 \
      /lambda-adapter /opt/extensions/lambda-adapter
 ENV AWS_LWA_PORT=8000 \
-    AWS_LWA_READINESS_CHECK_PATH=/api/config \
+    AWS_LWA_READINESS_CHECK_PROTOCOL=tcp \
     AWS_LWA_ASYNC_INIT=true
 
 # Roda sem root; os dados ficam todos no Postgres.

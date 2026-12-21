@@ -3,6 +3,7 @@
 import shutil
 
 import pytest
+from pydantic import SecretStr
 from conftest import FakeEmbedder, FakeLLM, questao
 from fastapi.testclient import TestClient
 
@@ -534,6 +535,38 @@ def test_cota_do_site_acabou_pede_a_chave_pessoal(settings, docs_dir, tmp_path, 
     detalhe = r.json()["detail"]
     assert "chave de API pessoal" in detalhe and "Configurações" in detalhe
     assert "gsk_DONO_DO_SITE" not in r.text
+
+
+def test_chave_do_site_tem_teto_global_que_ip_trocado_nao_fura(settings, docs_dir, tmp_path):
+    _ingerir_doc01(settings, docs_dir, tmp_path)
+    cliente = _cliente_publico(settings, llm_do_site=FakeLLM(["Resposta [1]."] * 5),
+                               limite_chave_do_site_por_hora=2, **_SITE)
+    pergunta = {"pergunta": "O que é SQL?"}
+    for n in (1, 2):
+        r = cliente.post("/api/perguntar", json=pergunta, headers={"X-Forwarded-For": f"10.0.0.{n}"})
+        assert r.status_code == 200, r.text
+    r = cliente.post("/api/perguntar", json=pergunta, headers={"X-Forwarded-For": "10.0.0.3"})
+    assert r.status_code == 503
+    assert "chave de API pessoal" in r.json()["detail"]
+    # Quem traz a própria chave não entra no teto da chave do site.
+    r = cliente.post("/api/perguntar", json=pergunta, headers=_cabecalhos() | {"X-Forwarded-For": "10.0.0.4"})
+    assert r.status_code == 200, r.text
+
+
+def test_com_segredo_de_origem_so_atende_quem_vem_pelo_worker(settings):
+    cliente = _cliente_publico(settings, segredo_origem=SecretStr("s3gr3d0-do-worker"))
+    for cabecalhos in ({}, {"X-Segredo-Origem": "errado"}):
+        r = cliente.get("/api/config", headers=cabecalhos)
+        assert r.status_code == 403
+        assert "s3gr3d0" not in r.text
+    assert cliente.get("/", headers={}).status_code == 403
+    r = cliente.get("/api/config", headers={"X-Segredo-Origem": "s3gr3d0-do-worker"})
+    assert r.status_code == 200, r.text
+
+
+def test_segredo_de_origem_nao_vale_no_uso_local(settings):
+    local = settings.model_copy(update={"segredo_origem": SecretStr("s3gr3d0")})
+    assert _cliente(local).get("/api/config").status_code == 200
 
 
 def test_modelo_vazio_usa_o_padrao_do_provedor(settings, docs_dir, tmp_path):

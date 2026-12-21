@@ -25,6 +25,13 @@ def test_settings_nao_mostra_a_senha(monkeypatch):
     assert "segredo" not in repr(s) and "segredo" not in str(s)
 
 
+def test_settings_nao_mostra_o_segredo_de_origem(monkeypatch):
+    monkeypatch.setenv("SEGREDO_ORIGEM", "valor-do-worker-xyz")
+    s = Settings(_env_file=None)
+    assert s.segredo_origem.get_secret_value() == "valor-do-worker-xyz"
+    assert "valor-do-worker-xyz" not in repr(s) and "valor-do-worker-xyz" not in str(s)
+
+
 def test_banco_fora_do_ar_da_erro_sem_senha():
     import pytest
 

@@ -4,7 +4,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Annotated
 
-from pydantic import SecretStr, field_validator
+from pydantic import Field, SecretStr, field_validator
 
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
@@ -37,6 +37,11 @@ class Settings(BaseSettings):
     limite_escritas_por_minuto: int = 0  # simulados e respostas, por IP; 0 = sem limite
     # Quantos proxies à frente do servidor acrescentam o IP ao X-Forwarded-For (Hugging Face: 1).
     proxies_confiaveis: int = 1
+    # Site público: perguntas por hora, no total, respondidas com a chave do dono (por instância; 0 = sem teto).
+    limite_chave_do_site_por_hora: int = 200
+    # Site público atrás de um proxy (Worker do Cloudflare): só atende requisições com X-Segredo-Origem igual a este
+    # valor, para ninguém chamar a origem direto e escrever o X-Forwarded-For que quiser. Vazio = não exige.
+    segredo_origem: SecretStr | None = Field(default=None, repr=False)
 
     @field_validator("llm_providers", mode="before")
     @classmethod

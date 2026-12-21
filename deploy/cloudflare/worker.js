@@ -1,7 +1,9 @@
 // Cloudflare Worker na frente da Function URL do Lambda: dá ao site um endereço *.workers.dev (ou um domínio
 // próprio, mais tarde) e repassa cada requisição sem mudar nada além do X-Forwarded-For.
 //
-// Variável do Worker (Settings → Variables): ORIGEM = a URL da função, ex.: https://xxxx.lambda-url.us-west-2.on.aws
+// Variáveis do Worker (Settings → Variables and Secrets):
+//   ORIGEM = a URL da função, ex.: https://xxxx.lambda-url.us-west-2.on.aws
+//   SEGREDO_ORIGEM (tipo Secret) = o mesmo valor de SEGREDO_ORIGEM na função; sem ele a função responde 403.
 //
 // IP do visitante: o Worker põe o IP real (CF-Connecting-IP) no X-Forwarded-For e a Function URL acrescenta à
 // direita o IP do Cloudflare. Por isso a função usa PROXIES_CONFIAVEIS=2 (o segundo valor a partir da direita).
@@ -17,6 +19,7 @@ export default {
     const cabecalhos = new Headers(request.headers);
     cabecalhos.delete("Host");
     cabecalhos.set("X-Forwarded-For", request.headers.get("CF-Connecting-IP") ?? "");
+    cabecalhos.set("X-Segredo-Origem", env.SEGREDO_ORIGEM ?? "");
     return fetch(destino, {
       method: request.method,
       headers: cabecalhos,

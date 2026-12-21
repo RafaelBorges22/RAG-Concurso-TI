@@ -86,9 +86,14 @@ frente dela e dá um endereço como `rag-concurso.SEU-USUARIO.workers.dev`:
 
 1. **Cloudflare → Workers & Pages → Create → Start with Hello World**, nome `rag-concurso`, **Deploy**.
 2. **Edit code**: troque o conteúdo pelo de `deploy/cloudflare/worker.js` e clique em **Deploy**.
-3. **Settings → Variables and Secrets → Add**: `ORIGEM` = a URL da função (sem barra no fim).
-4. Na função Lambda, adicione a variável `PROXIES_CONFIAVEIS` = `2`: o Worker passa o IP do visitante e a Function
-   URL acrescenta o do Cloudflare; sem isso o limite por IP valeria para todos os visitantes juntos.
+3. **Settings → Variables and Secrets → Add**: `ORIGEM` = a URL da função (sem barra no fim) e `SEGREDO_ORIGEM`
+   (tipo *Secret*) = um texto aleatório longo, por exemplo gerado por
+   `py -c "import secrets; print(secrets.token_urlsafe(32))"`.
+4. Na função Lambda, adicione `SEGREDO_ORIGEM` com o mesmo valor e `PROXIES_CONFIAVEIS` = `2`. Com o segredo, a URL
+   do Lambda chamada direto responde 403: só o Worker entra, e o IP do visitante que ele repassa é confiável. Sem
+   `PROXIES_CONFIAVEIS=2`, o limite por IP valeria para todos os visitantes juntos.
+5. Perguntas respondidas com a chave do dono têm um teto total por hora (`LIMITE_CHAVE_DO_SITE_POR_HORA`, padrão 200
+   por instância): acima dele, o site pede a chave pessoal.
 
 ## Conferir
 
