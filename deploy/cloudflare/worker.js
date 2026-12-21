@@ -9,6 +9,7 @@
 // direita o IP do Cloudflare. Por isso a função usa PROXIES_CONFIAVEIS=2 (o segundo valor a partir da direita).
 export default {
   async fetch(request, env) {
+    if (!env.ORIGEM) return new Response("Falta a variável ORIGEM no Worker.", { status: 500 });
     const url = new URL(request.url);
     // O destino sai sempre da origem fixa: um caminho como "//outro-site.com/x" não pode trocar o servidor.
     const origem = new URL(env.ORIGEM);
