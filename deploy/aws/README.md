@@ -30,7 +30,8 @@ número da conta AWS (12 dígitos, no canto superior direito do console) e `SUA_
 
 ## 2. Repositório da imagem (ECR)
 
-1. **ECR → Create repository**: privado, nome `rag-concurso-ti`.
+1. **ECR → Create repository**, na mesma região da função: privado, nome `rag-concurso-ti`. Se usar outro nome,
+   crie no GitHub a variável `AWS_ECR_REPOSITORIO` com ele e troque o nome também em `permissoes-github.json`.
 2. No repositório, **Lifecycle policy → Create rule → JSON** e cole `ecr-ciclo-de-vida.json`: só as 3 imagens mais
    novas ficam guardadas (cada push cria uma de ~1 GB).
 
@@ -42,6 +43,9 @@ número da conta AWS (12 dígitos, no canto superior direito do console) e `SUA_
    `rag-deploy-github`. Ela só deixa enviar imagens para `rag-concurso-ti` e atualizar a função `rag-concurso-ti`.
 3. **IAM → Roles → Create role → Custom trust policy**: cole `confianca-github.json` (com a conta trocada), anexe a
    política `rag-deploy-github` e dê o nome `rag-deploy-github`. Só a branch `main` deste repositório pode usá-lo.
+   O GitHub manda o `sub` com os IDs numéricos do dono e do repositório
+   (`repo:RafaelBorges22@163860887/RAG-Concurso-TI@1499799581:ref:refs/heads/main`); a forma só com nomes
+   (`repo:RafaelBorges22/RAG-Concurso-TI:...`) é recusada com "Not authorized to perform sts:AssumeRoleWithWebIdentity".
 4. No GitHub, em *Settings → Secrets and variables → Actions → Variables*, crie:
    - `AWS_ROLE_ARN` = o ARN do papel (`arn:aws:iam::SUA_CONTA:role/rag-deploy-github`);
    - `AWS_REGION` = a região (ex.: `us-east-1`).

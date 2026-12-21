@@ -10,7 +10,7 @@
       "Condition": {
         "StringEquals": {
           "token.actions.githubusercontent.com:aud": "sts.amazonaws.com",
-          "token.actions.githubusercontent.com:sub": "repo:RafaelBorges22/RAG-Concurso-TI:ref:refs/heads/main"
+          "token.actions.githubusercontent.com:sub": "repo:RafaelBorges22@163860887/RAG-Concurso-TI@1499799581:ref:refs/heads/main"
         }
       }
     }

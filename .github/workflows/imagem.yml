@@ -29,6 +29,7 @@ jobs:
       PAPEL_AWS: ${{ vars.AWS_ROLE_ARN }}
       AWS_REGION: ${{ vars.AWS_REGION }}
       LAMBDA: ${{ vars.AWS_LAMBDA_FUNCAO }}
+      REPO_ECR: ${{ vars.AWS_ECR_REPOSITORIO || 'rag-concurso-ti' }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
@@ -53,15 +54,6 @@ jobs:
       - name: Nome da imagem em minúsculas
         run: echo "IMAGEM=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_ENV"
 
-      # Diagnóstico (temporário): mostra o que o GitHub declara à AWS, para comparar com a relação de confiança do
-      # papel. Só os campos sub, aud, repository e ref; o token em si nunca é impresso.
-      - name: Mostrar o sub do token OIDC
-        if: env.PAPEL_AWS != ''
-        run: |
-          curl -sS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
-            "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=sts.amazonaws.com" \
-            | python3 -c "import sys, json, base64; t = json.load(sys.stdin)['value'].split('.')[1]; c = json.loads(base64.urlsafe_b64decode(t + '=' * (-len(t) % 4))); print({k: c.get(k) for k in ('sub', 'aud', 'repository', 'ref')})"
-
       - name: Credenciais da AWS (OIDC)
         if: env.PAPEL_AWS != ''
         uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
@@ -76,8 +68,8 @@ jobs:
             CONTA=$(aws sts get-caller-identity --query Account --output text)
             REGISTRO="${CONTA}.dkr.ecr.${AWS_REGION}.amazonaws.com"
             aws ecr get-login-password | docker login --username AWS --password-stdin "$REGISTRO"
-            echo "IMAGEM_ECR=${REGISTRO}/rag-concurso-ti" >> "$GITHUB_ENV"
-            TAGS="${TAGS},${REGISTRO}/rag-concurso-ti:${GITHUB_SHA}"
+            echo "IMAGEM_ECR=${REGISTRO}/${REPO_ECR}" >> "$GITHUB_ENV"
+            TAGS="${TAGS},${REGISTRO}/${REPO_ECR}:${GITHUB_SHA}"
           fi
           echo "TAGS=${TAGS}" >> "$GITHUB_ENV"
 
