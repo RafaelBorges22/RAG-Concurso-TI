@@ -100,6 +100,71 @@ function Guia() {
   );
 }
 
+/** Guia para quem envia um trabalho acadêmico pelo formulário externo (Google Forms). */
+function GuiaTrabalhos({ link }: { link: string }) {
+  return (
+    <div className="guia-contribuir">
+      <p>
+        Você fez um bom trabalho na faculdade, no curso técnico ou na pós-graduação? Ele pode ajudar outras pessoas a
+        estudar. Se for aprovado, entra na base do chat <strong>com o crédito para você</strong>: o título e o nome do
+        autor aparecem nas fontes de cada resposta que o usar.
+      </p>
+      <section>
+        <h2>O que aceitamos</h2>
+        <ul>
+          <li>TCCs, monografias, artigos, dissertações, relatórios técnicos, resumos e trabalhos de disciplina.</li>
+          <li>Feitos por você, sozinho ou em grupo, com a concordância dos coautores.</li>
+          <li>
+            Sobre temas de concursos de TI: banco de dados, redes, segurança da informação, engenharia de software,
+            governança, LGPD, sistemas operacionais e afins.
+          </li>
+        </ul>
+      </section>
+      <section>
+        <h2>O que avaliamos</h2>
+        <ul>
+          <li>Conteúdo correto e bem fundamentado, sem informações falsas ou desatualizadas apresentadas como atuais.</li>
+          <li>Fontes citadas, quando o texto se apoia em outros autores.</li>
+          <li>Clareza: o texto precisa ajudar quem está estudando.</li>
+        </ul>
+      </section>
+      <section>
+        <h2>O que não aceitamos</h2>
+        <ul>
+          <li>Trabalhos de outras pessoas ou com trechos copiados sem citação.</li>
+          <li>Material pago, apostilas de cursos, livros ou provas com marca d'água.</li>
+          <li>Dados pessoais de terceiros (CPF, telefone, endereço, notas de alunos).</li>
+          <li>PDF escaneado como imagem, sem texto selecionável.</li>
+        </ul>
+      </section>
+      <section>
+        <h2>Como funciona</h2>
+        <ol>
+          <li>Você envia o arquivo (PDF, DOCX, TXT ou Markdown) pelo formulário.</li>
+          <li>O trabalho passa por uma análise manual de autoria, qualidade e adequação aos temas.</li>
+          <li>
+            Se aprovado, entra na base na próxima atualização do site, com o seu crédito. Se não, não é publicado e o
+            arquivo é apagado.
+          </li>
+        </ol>
+        <p>
+          Ao enviar, você autoriza o uso gratuito do conteúdo no RAG Concursos, em trechos citados nas respostas,
+          sempre com a autoria. Você continua sendo o autor e pode pedir a remoção a qualquer momento.
+        </p>
+      </section>
+      <p>
+        <a className="botao-primario" href={link} target="_blank" rel="noopener noreferrer">
+          Enviar meu trabalho (abre o Google Forms)
+        </a>
+      </p>
+      <p className="dica">
+        Para enviar arquivos, o Google pede que você entre com uma conta Google. Seu e-mail serve só para contato sobre
+        o envio e não aparece no site.
+      </p>
+    </div>
+  );
+}
+
 function Formulario() {
   const [modo, setModo] = useState<Modo>("arquivo");
   const [titulo, setTitulo] = useState("");
@@ -278,6 +343,15 @@ function Formulario() {
 
 export default function Contribuir() {
   const config = usarCarga<Config>(() => api.config(), []);
+  const formulario = config.dados?.formulario_contribuicao;
+  if (formulario) {
+    return (
+      <>
+        <h1>Contribuir</h1>
+        <GuiaTrabalhos link={formulario} />
+      </>
+    );
+  }
   return (
     <>
       <h1>Contribuir</h1>

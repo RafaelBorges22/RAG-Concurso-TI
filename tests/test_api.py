@@ -519,6 +519,23 @@ def test_config_informa_se_o_site_tem_chave(settings):
     assert _cliente(local, FakeLLM([])).get("/api/config").json()["chave_do_site"] is False
 
 
+FORMULARIO = "https://forms.gle/x6ZGam3rnUa81F3C9"
+
+
+def test_config_traz_o_link_do_formulario_de_contribuicao(settings):
+    assert _cliente(settings).get("/api/config").json()["formulario_contribuicao"] == FORMULARIO
+    outro = settings.model_copy(update={"contribuicoes_formulario_url": "https://forms.gle/outro"})
+    assert _cliente(outro).get("/api/config").json()["formulario_contribuicao"] == "https://forms.gle/outro"
+    sem = settings.model_copy(update={"contribuicoes_formulario_url": None})
+    assert _cliente(sem).get("/api/config").json()["formulario_contribuicao"] is None
+
+
+@pytest.mark.parametrize("url", ["javascript:alert(1)", "http://forms.gle/x", "forms.gle/x", ""])
+def test_link_do_formulario_so_vale_com_https(settings, url):
+    s = settings.model_copy(update={"contribuicoes_formulario_url": url})
+    assert _cliente(s).get("/api/config").json()["formulario_contribuicao"] is None
+
+
 def test_publico_sem_chave_usa_a_chave_do_site(settings, docs_dir, tmp_path):
     _ingerir_doc01(settings, docs_dir, tmp_path)
     do_visitante = []

@@ -32,6 +32,29 @@ describe("Contribuir", () => {
     expect(screen.getByRole("img", { name: /analisa/ })).toBeInTheDocument();
   });
 
+  it("com o Google Forms, mostra o guia de trabalhos acadêmicos e o botão que abre o formulário", async () => {
+    vi.spyOn(api, "config").mockResolvedValue({
+      modo_publico: true,
+      aceita_contribuicoes: true,
+      provedores: [],
+      formulario_contribuicao: "https://forms.gle/x6ZGam3rnUa81F3C9",
+    });
+    render(
+      <MemoryRouter>
+        <Contribuir />
+      </MemoryRouter>,
+    );
+    const botao = await screen.findByRole("link", { name: /Enviar meu trabalho/ });
+    expect(botao).toHaveAttribute("href", "https://forms.gle/x6ZGam3rnUa81F3C9");
+    expect(botao).toHaveAttribute("target", "_blank");
+    expect(botao).toHaveAttribute("rel", "noopener noreferrer");
+    for (const t of ["O que aceitamos", "O que avaliamos", "O que não aceitamos", "Como funciona"]) {
+      expect(screen.getByRole("heading", { name: t })).toBeInTheDocument();
+    }
+    expect(screen.getByText(/conta Google/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Enviar para análise" })).not.toBeInTheDocument();
+  });
+
   it("sem envio configurado, troca o formulário por um aviso", async () => {
     montar(false);
     expect(await screen.findByText("O envio de material não está disponível neste site.")).toBeInTheDocument();

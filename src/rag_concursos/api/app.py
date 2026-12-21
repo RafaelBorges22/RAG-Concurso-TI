@@ -512,6 +512,9 @@ def create_app(settings: Settings, embedder_factory: Callable[[Settings], Embedd
     limite_envios_total = _Limite(ENVIOS_POR_HORA_NO_TOTAL, janela_s=3600)
     publicando = threading.BoundedSemaphore(ENVIOS_SIMULTANEOS)
     aceita_contribuicoes = bool(settings.contribuicoes_repo and settings.contribuicoes_token)
+    # Só https: o link vira um <a href> na página e não pode ser javascript: nem http.
+    formulario = (settings.contribuicoes_formulario_url or "").strip()
+    formulario_contribuicao = formulario if formulario.startswith("https://") and len(formulario) > 8 else None
 
     def _portao(request: Request) -> JSONResponse | None:
         if not aceita_contribuicoes:
@@ -578,7 +581,7 @@ def create_app(settings: Settings, embedder_factory: Callable[[Settings], Embedd
     def config() -> dict:
         return {"modo_publico": settings.modo_publico, "aceita_contribuicoes": aceita_contribuicoes,
                 "provedores": [{"nome": n, "modelo_padrao": m} for n, m in _modelos_padrao().items()],
-                "chave_do_site": chave_do_site}
+                "chave_do_site": chave_do_site, "formulario_contribuicao": formulario_contribuicao}
 
     def _llm_da_requisicao(provedor: str | None, chave: str | None, modelo: str | None) -> LLMClient:
         if not chave:

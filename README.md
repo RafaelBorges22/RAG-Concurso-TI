@@ -360,6 +360,16 @@ Bom saber:
 
 ## Contribuições de visitantes
 
+### Trabalhos acadêmicos pelo Google Forms (o que o site usa)
+
+Com `CONTRIBUICOES_FORMULARIO_URL` (o padrão já aponta para o formulário do projeto, `https://forms.gle/x6ZGam3rnUa81F3C9`),
+a aba **Contribuir** mostra o guia para trabalhos acadêmicos (TCC, artigo, monografia...) e um botão que abre o
+formulário. Os arquivos vão para o Google Drive do dono. Para aprovar: baixe o trabalho, converta para PDF se precisar
+(a ingestão lê PDF), coloque em `Documents/` e faça push; o workflow ingere no Neon sozinho. Só links `https://` são
+aceitos; deixar a variável vazia volta ao fluxo abaixo.
+
+### Envio pelo próprio site, com Pull Request
+
 Na aba **Contribuir**, qualquer visitante pode enviar um PDF, TXT, Markdown ou uma anotação escrita na hora. Nada
 entra direto na base: cada envio vira um **Pull Request** num repositório privado seu, e você decide no GitHub.
 

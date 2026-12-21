@@ -171,6 +171,8 @@ class Config(BaseModel):
     provedores: list[Provedor]
     # Site público com chave do dono: sem chave própria, o visitante usa essa até a cota acabar.
     chave_do_site: bool = False
+    # Link do formulário externo de contribuição (Google Forms), ou null.
+    formulario_contribuicao: str | None = None
 
 
 class Recebido(BaseModel):

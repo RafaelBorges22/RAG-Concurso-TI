@@ -1639,3 +1639,25 @@ summary {
   margin: 0.15rem 0 0;
   color: var(--texto-suave);
 }
+
+/* Link com cara de botão principal (abre o formulário de contribuição) */
+a.botao-primario {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--toque);
+  padding: 0.5rem 1rem;
+  border: 1px solid var(--primaria);
+  border-radius: var(--raio);
+  background: var(--primaria);
+  color: var(--sobre-primaria);
+  font-weight: 600;
+  text-decoration: none;
+}
+
+a.botao-primario:hover {
+  background: var(--primaria-escura);
+}
+
+.guia-contribuir ul {
+  padding-left: 1.3rem;
+}

@@ -31,6 +31,9 @@ class Settings(BaseSettings):
     # Envio de contribuições pelo site: repositório privado (dono/nome) e token só dele. Sem os dois, desligado.
     contribuicoes_repo: str | None = None
     contribuicoes_token: str | None = None
+    # Formulário (Google Forms) que recebe trabalhos acadêmicos; a aba Contribuir mostra um botão para ele.
+    # Só vale com https://; vazio desliga.
+    contribuicoes_formulario_url: str | None = "https://forms.gle/x6ZGam3rnUa81F3C9"
     # Site aberto: cada visitante usa a própria chave (enviada pelo navegador); nenhum histórico é guardado.
     modo_publico: bool = False
     limite_perguntas_por_minuto: int = 0  # por IP; 0 = sem limite

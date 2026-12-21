@@ -158,4 +158,6 @@ export interface Config {
   provedores: { nome: "groq" | "gemini"; modelo_padrao: string | null }[];
   /** Site público com a chave do dono: sem chave própria, o visitante usa essa enquanto a cota durar. */
   chave_do_site?: boolean;
+  /** Formulário externo (Google Forms) para enviar trabalhos acadêmicos; null sem formulário. */
+  formulario_contribuicao?: string | null;
 }
