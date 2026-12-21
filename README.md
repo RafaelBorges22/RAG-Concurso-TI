@@ -313,25 +313,26 @@ Como funciona o modo público (`MODO_PUBLICO=true`):
   erro. Sem chave, o chat mostra onde adicioná-la; Simulado, Desempenho e Revisão funcionam sem chave.
 - **Sem histórico:** o site público não guarda nada de ninguém. O Simulado funciona e corrige cada resposta na
   hora, mas as respostas não ficam salvas; Desempenho e Revisão aparecem só no uso local.
-- **Limite de uso:** por IP, `LIMITE_PERGUNTAS_POR_MINUTO` (o Space usa 10) e `LIMITE_ESCRITAS_POR_MINUTO` para criar
-  simulados e responder (o Space usa 30). O IP vem do proxy do Hugging Face (`PROXIES_CONFIAVEIS=1`), não do que o
+- **Limite de uso:** por IP, `LIMITE_PERGUNTAS_POR_MINUTO` (o site usa 10) e `LIMITE_ESCRITAS_POR_MINUTO` para criar
+  simulados e responder (o site usa 30). O IP vem do proxy da hospedagem (`PROXIES_CONFIAVEIS=1`), não do que o
   navegador declara.
 
-### Passo a passo no Hugging Face Spaces (gratuito)
+### Onde o site público roda
 
 ```mermaid
 flowchart LR
     G["push na main<br/>(GitHub)"] --> A["GitHub Actions<br/>monta a imagem"]
-    A --> R[("ghcr.io/rafaelborges22/<br/>rag-concurso-ti")]
+    A --> R[("ECR + ghcr.io")]
     A -- "rag ingest<br/>(DATABASE_URL_INGESTAO)" --> B[("Postgres no Neon")]
-    R --> H["Space do Hugging Face<br/>(modo público)"]
-    H -- "só leitura<br/>(rag_publico)" --> B
-    H --> V["🌐 visitantes"]
+    R --> L["AWS Lambda<br/>(modo público)"]
+    L -- "só leitura<br/>(rag_publico)" --> B
+    L --> V["🌐 visitantes"]
 ```
 
-O Space roda um container só, então o banco fica no [Neon](https://neon.tech) (Postgres gerenciado, plano gratuito,
-com pgvector). Dois usuários acessam o banco: o dono do schema, que só o GitHub Actions usa para ingerir o material,
-e o papel `rag_publico`, do site, que lê o material e não grava nada que fique.
+O site roda num **AWS Lambda** com a mesma imagem do compose, e o banco fica no [Neon](https://neon.tech) (Postgres
+gerenciado, plano gratuito, com pgvector). O Lambda só cobra os segundos em que uma pergunta está sendo respondida,
+então o custo fica em centavos por mês. Dois usuários acessam o banco: o dono do schema, que só o GitHub Actions usa
+para ingerir o material, e o papel `rag_publico`, do site, que lê o material e não grava nada que fique.
 
 1. **Banco no Neon.** Crie um projeto em [console.neon.tech](https://console.neon.tech) e, no *SQL Editor*, rode
    `CREATE EXTENSION IF NOT EXISTS vector;`. Copie a *connection string* do usuário dono (use o endpoint direto, sem
@@ -343,26 +344,17 @@ e o papel `rag_publico`, do site, que lê o material e não grava nada que fique
    `DATABASE_URL` apontando para o Neon com o usuário dono, rode `uv run rag criar-papel-publico --senha-env
    SENHA_PUBLICO`. Ele cria o papel `rag_publico`: `SELECT` no material e, no histórico, só escritas que o site
    desfaz em seguida.
-4. **Imagem pública no GitHub.** A cada push na `main`, o workflow `.github/workflows/imagem.yml` publica a imagem em
-   `ghcr.io/rafaelborges22/rag-concurso-ti`. Depois da primeira execução, abra o pacote em
-   *GitHub → seu perfil → Packages → rag-concurso-ti → Package settings* e mude a visibilidade para **Public**
-   (o Hugging Face precisa baixar a imagem sem senha).
-5. **Crie o Space.** Em [huggingface.co/new-space](https://huggingface.co/new-space), escolha **Docker** →
-   *Blank* e o hardware gratuito (*CPU basic*). Em *Settings → Variables and secrets*, crie o segredo `DATABASE_URL`
-   com a string do Neon do usuário `rag_publico` (a mesma do passo 1, trocando usuário e senha).
-6. **Envie os dois arquivos de `deploy/huggingface/`** (`Dockerfile` e `README.md`) para o repositório do Space,
-   pela página do Space (*Files → Add file → Upload files*) ou com git.
-7. Aguarde o build e abra o endereço do Space. Pronto: quem acessar só precisa colar a própria chave em
-   Configurações. Para o Space reiniciar sozinho a cada imagem nova, crie no GitHub o segredo `HF_TOKEN` (token do
-   Hugging Face com escrita) e a variável `HF_SPACE` (`usuario/nome-do-space`).
+4. **AWS.** Siga [deploy/aws/README.md](deploy/aws/README.md): repositório da imagem no ECR, acesso do GitHub por
+   OIDC (sem chave guardada), a função com o `DATABASE_URL` do `rag_publico` e a Function URL, que é o endereço do
+   site.
 
-Limites do plano gratuito do Spaces:
+Bom saber:
 
-- O Space "dorme" depois de um tempo sem visitas; a primeira visita depois disso demora alguns minutos.
-- O Neon gratuito também suspende o banco quando parado; a primeira consulta depois disso leva alguns segundos (o
-  servidor reconecta sozinho).
-- O disco é temporário, mas o modo público não grava nada nele: as conversas do chat ficam no navegador de cada
-  visitante.
+- A primeira visita depois de um tempo parado leva uns 30–60 s: o Lambda carrega o modelo de embeddings e o Neon
+  gratuito acorda o banco (o servidor reconecta sozinho). As seguintes respondem logo.
+- O Lambda não grava nada em disco: as conversas do chat ficam no navegador de cada visitante.
+- Alternativa sem AWS: um Space Docker do Hugging Face (`deploy/huggingface/`), que hoje exige o plano PRO. Com o
+  segredo `HF_TOKEN` e a variável `HF_SPACE` no GitHub, o workflow também reinicia o Space a cada imagem nova.
 
 ## Contribuições de visitantes
 
@@ -382,7 +374,7 @@ flowchart LR
   fonte). **Close** = recusado.
 - O servidor não guarda nada do envio, nem IP: o arquivo vai direto para o PR.
 - O que você aprova passa a ser público: vai na imagem Docker e nas respostas do chat.
-- Até 3 envios por hora por IP, arquivos de até 10 MB, anotações de até 20 000 caracteres.
+- Até 3 envios por hora por IP, arquivos de até 4 MB, anotações de até 20 000 caracteres.
 - Sem a configuração abaixo, a aba Contribuir mostra só o guia, sem o formulário.
 
 ### Preparação (uma vez)
@@ -453,10 +445,11 @@ src/rag_concursos/
 provas.yaml                 configuração das provas reais
 Dockerfile                  imagem pronta para rodar (docker-compose.yml sobe ela e o Postgres com o .env)
 docker/iniciar.sh           entrada do container: ingere (se INGERIR_AO_INICIAR=true) e sobe o servidor
-deploy/huggingface/         arquivos do Space do Hugging Face (modo público)
+deploy/aws/                 passo a passo e políticas do site público no AWS Lambda
+deploy/huggingface/         arquivos do Space do Hugging Face (alternativa, plano PRO)
 deploy/contribuicoes/       arquivos para o repositório privado de contribuições
 contribuicoes-aprovadas/    vazia no git; o build copia para cá o que foi aprovado
-.github/workflows/          publicação da imagem no GitHub Container Registry
+.github/workflows/          imagem no GHCR e no ECR, ingestão no Neon e atualização do Lambda
 web/                        interface web (React + Vite + TypeScript)
 docs/                       explicação didática, avaliação, planos de implementação
 ```
@@ -465,6 +458,6 @@ docs/                       explicação didática, avaliação, planos de imple
 
 - `ProvasEGabaritos/` não é versionado: os PDFs têm marca d'água com dados de quem baixou.
 - O `.env` com as chaves de API e a senha do banco não é versionado. As strings de conexão do Neon ficam só nos
-  segredos do GitHub (`DATABASE_URL_INGESTAO`) e do Space (`DATABASE_URL`); a senha nunca aparece em logs nem em
-  mensagens de erro.
+  segredos do GitHub (`DATABASE_URL_INGESTAO`) e nas variáveis da função Lambda (`DATABASE_URL`); a senha nunca
+  aparece em logs nem em mensagens de erro.
 - O material em `Documents/` é de autoria do mantenedor e é publicado junto com o projeto.

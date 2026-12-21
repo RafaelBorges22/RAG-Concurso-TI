@@ -3,7 +3,7 @@ import { api, ApiError } from "../api";
 import type { Config } from "../tipos";
 import { usarCarga } from "../usarCarga";
 
-const LIMITE_ARQUIVO = 10 * 1024 * 1024;
+const LIMITE_ARQUIVO = 4 * 1024 * 1024; // o mesmo do servidor (no AWS Lambda a requisição tem de caber em 6 MB)
 const LIMITE_ANOTACAO = 20_000;
 
 type Modo = "arquivo" | "anotacao";
@@ -67,7 +67,7 @@ function Guia() {
       <section>
         <h2>Formatos e limites</h2>
         <p>
-          PDF, TXT ou Markdown de até 10 MB, ou uma anotação escrita aqui mesmo (até 20 000 caracteres). Até 3 envios
+          PDF, TXT ou Markdown de até 4 MB, ou uma anotação escrita aqui mesmo (até 20 000 caracteres). Até 3 envios
           por hora.
         </p>
       </section>
@@ -133,7 +133,7 @@ function Formulario() {
   function escolherArquivo(f: File | null) {
     setErro("");
     if (f && f.size > LIMITE_ARQUIVO) {
-      setErro("O arquivo passou de 10 MB.");
+      setErro("O arquivo passou de 4 MB.");
       limparArquivo();
       return;
     }
@@ -210,7 +210,7 @@ function Formulario() {
             />
           </label>
           <span id="dica-arquivo" className="dica">
-            PDF com texto, TXT ou Markdown, até 10 MB.
+            PDF com texto, TXT ou Markdown, até 4 MB.
           </span>
         </div>
       ) : (

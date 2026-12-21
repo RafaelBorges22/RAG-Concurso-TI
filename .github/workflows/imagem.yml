@@ -3,7 +3,9 @@
 # As ações ficam fixadas por SHA de commit (uma tag alterada não muda o build); o Dependabot propõe as atualizações.
 # Com o segredo CONTRIBUICOES_TOKEN_LEITURA e a variável CONTRIBUICOES_REPO, as contribuições aprovadas (o que está
 # na main do repositório privado) entram na imagem. Com o segredo DATABASE_URL_INGESTAO (usuário dono do schema no
-# Neon), a imagem nova ingere o material no banco público. Com HF_TOKEN e a variável HF_SPACE, o Space é reiniciado no fim.
+# Neon), a imagem nova ingere o material no banco público. Com as variáveis AWS_ROLE_ARN e AWS_REGION, a imagem vai
+# também para o ECR (login por OIDC, sem chave da AWS guardada no GitHub); com AWS_LAMBDA_FUNCAO, a função Lambda do
+# site público passa a usar a imagem nova. Com HF_TOKEN e a variável HF_SPACE, um Space do Hugging Face é reiniciado.
 name: Imagem Docker
 
 on:
@@ -14,6 +16,7 @@ on:
 permissions:
   contents: read
   packages: write
+  id-token: write  # OIDC: o GitHub prova à AWS quem é este workflow, sem chave de acesso guardada
 
 jobs:
   publicar:
@@ -23,6 +26,9 @@ jobs:
       TOKEN_HF: ${{ secrets.HF_TOKEN }}
       HF_SPACE: ${{ vars.HF_SPACE }}
       TEM_BANCO: ${{ secrets.DATABASE_URL_INGESTAO != '' }}
+      PAPEL_AWS: ${{ vars.AWS_ROLE_ARN }}
+      AWS_REGION: ${{ vars.AWS_REGION }}
+      LAMBDA: ${{ vars.AWS_LAMBDA_FUNCAO }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
@@ -47,6 +53,25 @@ jobs:
       - name: Nome da imagem em minúsculas
         run: echo "IMAGEM=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_ENV"
 
+      - name: Credenciais da AWS (OIDC)
+        if: env.PAPEL_AWS != ''
+        uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
+        with:
+          role-to-assume: ${{ env.PAPEL_AWS }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Login no ECR e lista de tags
+        run: |
+          TAGS="${IMAGEM}:latest,${IMAGEM}:${GITHUB_SHA}"
+          if [ -n "$PAPEL_AWS" ]; then
+            CONTA=$(aws sts get-caller-identity --query Account --output text)
+            REGISTRO="${CONTA}.dkr.ecr.${AWS_REGION}.amazonaws.com"
+            aws ecr get-login-password | docker login --username AWS --password-stdin "$REGISTRO"
+            echo "IMAGEM_ECR=${REGISTRO}/rag-concurso-ti" >> "$GITHUB_ENV"
+            TAGS="${TAGS},${REGISTRO}/rag-concurso-ti:${GITHUB_SHA}"
+          fi
+          echo "TAGS=${TAGS}" >> "$GITHUB_ENV"
+
       - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
 
       - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
@@ -59,9 +84,11 @@ jobs:
         with:
           context: .
           push: true
-          tags: |
-            ${{ env.IMAGEM }}:latest
-            ${{ env.IMAGEM }}:${{ github.sha }}
+          tags: ${{ env.TAGS }}
+          # O Lambda só aceita imagem de uma plataforma, sem a lista de manifestos que os atestados criam.
+          platforms: linux/amd64
+          provenance: false
+          sbom: false
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
@@ -72,6 +99,13 @@ jobs:
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL_INGESTAO }}
         run: docker run --rm -e DATABASE_URL "${IMAGEM}:${GITHUB_SHA}" rag ingest
+
+      - name: Atualizar a função Lambda
+        if: env.PAPEL_AWS != '' && env.LAMBDA != ''
+        run: |
+          aws lambda update-function-code --function-name "$LAMBDA" \
+            --image-uri "${IMAGEM_ECR}:${GITHUB_SHA}" --query LastUpdateStatus --output text
+          aws lambda wait function-updated-v2 --function-name "$LAMBDA"
 
       - name: Reiniciar o Space com a imagem nova
         if: env.TOKEN_HF != '' && env.HF_SPACE != ''

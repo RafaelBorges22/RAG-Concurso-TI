@@ -11,7 +11,8 @@ from pypdf import PdfReader
 from rag_concursos.contribuicoes.leitor import CAMPOS_META, MIN_CARACTERES_PDF
 from rag_concursos.material.models import ID_CONTRIBUICAO_MIN
 
-LIMITE_ARQUIVO = 10 * 1024 * 1024
+# 4 MB: no AWS Lambda a requisição inteira (arquivo em base64 + formulário) tem de caber em 6 MB.
+LIMITE_ARQUIVO = 4 * 1024 * 1024
 LIMITE_ANOTACAO = 20_000
 LIMITE_CAMPO = 300
 LIMITE_OBSERVACAO = 2_000
@@ -102,7 +103,7 @@ def montar_envio(*, titulo: str, autor_ou_fonte: str, link: str, licenca: str, o
         if extensao not in _EXTENSOES:
             raise EnvioInvalido("Formato não aceito: envie PDF, TXT ou Markdown.")
         if len(arquivo) > LIMITE_ARQUIVO:
-            raise EnvioInvalido("O arquivo passou de 10 MB.")
+            raise EnvioInvalido("O arquivo passou de 4 MB.")
         nome_conteudo = _EXTENSOES[extensao]
         if nome_conteudo == "conteudo.pdf":
             extraido = _texto_do_pdf(arquivo)

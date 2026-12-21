@@ -637,7 +637,7 @@ def test_arquivo_grande_devolve_422(settings):
     dados = {k: v for k, v in ANOTACAO.items() if k != "texto"}
     r = _cliente_contrib(settings).post("/api/contribuicoes", data=dados,
                                         files={"arquivo": ("a.txt", b"x" * (LIMITE_ARQUIVO + 1), "text/plain")})
-    assert r.status_code == 422 and "10 MB" in r.json()["detail"]
+    assert r.status_code == 422 and "4 MB" in r.json()["detail"]
 
 
 def test_quarto_envio_na_hora_devolve_429(settings):
@@ -665,7 +665,7 @@ def test_corpo_grande_e_recusado_antes_de_ler(settings):
     dados = {k: v for k, v in ANOTACAO.items() if k != "texto"}
     r = cliente.post("/api/contribuicoes", data=dados,
                      files={"arquivo": ("a.txt", b"x" * (LIMITE_ARQUIVO + 2 * 1024 * 1024), "text/plain")})
-    assert r.status_code == 413 and "10 MB" in r.json()["detail"] and not recebidos
+    assert r.status_code == 413 and "4 MB" in r.json()["detail"] and not recebidos
 
 
 def test_corpo_grande_sem_content_length_tambem_e_recusado(settings):

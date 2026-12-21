@@ -158,7 +158,7 @@ class _PortaoDeEnvio:
         if scope["type"] != "http" or scope["path"] != self.caminho or scope["method"] != "POST":
             await self.app(scope, receive, send)
             return
-        grande = JSONResponse({"detail": "O envio passou de 10 MB."}, status_code=413)
+        grande = JSONResponse({"detail": "O envio passou de 4 MB."}, status_code=413)
         recusa = self.antes(Request(scope))
         tamanho = dict(scope["headers"]).get(b"content-length", b"")
         if recusa is None and tamanho.isdigit() and int(tamanho) > self.maximo:

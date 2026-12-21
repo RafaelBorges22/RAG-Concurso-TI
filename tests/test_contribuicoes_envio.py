@@ -45,7 +45,7 @@ def test_pdf_com_texto(docs_dir):
     ({"texto": "a", "nome_arquivo": "a.txt", "arquivo": b"b"}, "ou"),
     ({}, "arquivo ou"),
     ({"nome_arquivo": "virus.exe", "arquivo": b"MZ"}, "PDF, TXT ou Markdown"),
-    ({"nome_arquivo": "a.txt", "arquivo": b"x" * (LIMITE_ARQUIVO + 1)}, "10 MB"),
+    ({"nome_arquivo": "a.txt", "arquivo": b"x" * (LIMITE_ARQUIVO + 1)}, "4 MB"),
     ({"texto": "x" * (LIMITE_ANOTACAO + 1)}, "20000"),
     ({"texto": "ok", "declaracao_direitos": False}, "direito"),
     ({"texto": "ok", "titulo": "  "}, "título"),
@@ -61,7 +61,7 @@ def test_envios_invalidos(extra, trecho):
 
 
 def test_limites():
-    assert LIMITE_ARQUIVO == 10 * 1024 * 1024 and LIMITE_ANOTACAO == 20_000
+    assert LIMITE_ARQUIVO == 4 * 1024 * 1024 and LIMITE_ANOTACAO == 20_000
 
 
 def test_meta_yaml_tem_todos_os_campos_e_preserva_titulo_estranho():

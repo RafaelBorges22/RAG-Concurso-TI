@@ -100,4 +100,13 @@ describe("Contribuir", () => {
     await screen.findByRole("status");
     expect((screen.getByLabelText("Arquivo") as HTMLInputElement).files).toHaveLength(0);
   });
+
+  it("recusa arquivo acima de 4 MB (limite do Lambda) antes de enviar", async () => {
+    montar(true);
+    const campo = (await screen.findByLabelText("Arquivo")) as HTMLInputElement;
+    const grande = new File([new Uint8Array(4 * 1024 * 1024 + 1)], "grande.pdf", { type: "application/pdf" });
+    await userEvent.upload(campo, grande);
+    expect(await screen.findByText("O arquivo passou de 4 MB.")).toBeInTheDocument();
+    expect((screen.getByLabelText("Arquivo") as HTMLInputElement).files).toHaveLength(0);
+  });
 });
