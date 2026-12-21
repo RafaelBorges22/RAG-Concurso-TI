@@ -1387,3 +1387,93 @@ summary {
   background: var(--erro-fundo);
   color: var(--erro);
 }
+
+/* Como funciona: etapas numeradas ligadas por uma linha e camadas da arquitetura */
+.como-funciona section + section {
+  margin-top: 2rem;
+}
+
+.como-funciona .subtitulo {
+  color: var(--texto-suave);
+  margin-top: -0.5rem;
+}
+
+.como-funciona ul {
+  padding-left: 1.3rem;
+}
+
+.como-funciona li + li {
+  margin-top: 0.35rem;
+}
+
+.etapas {
+  list-style: none;
+  counter-reset: etapa;
+  margin: 1rem 0;
+  padding: 0;
+}
+
+.etapas li {
+  position: relative;
+  counter-increment: etapa;
+  display: grid;
+  gap: 0.2rem;
+  margin: 0;
+  padding: 0 0 1.1rem 3rem;
+}
+
+.etapas li::before {
+  content: counter(etapa);
+  position: absolute;
+  left: 0;
+  top: 0;
+  display: grid;
+  place-items: center;
+  width: 2rem;
+  height: 2rem;
+  border-radius: 50%;
+  background: var(--primaria-clara);
+  border: 1.5px solid var(--primaria);
+  color: var(--primaria-escura);
+  font-weight: 700;
+  font-size: 0.9rem;
+}
+
+.etapas li:not(:last-child)::after {
+  content: "";
+  position: absolute;
+  left: calc(1rem - 1px);
+  top: 2.1rem;
+  bottom: 0.1rem;
+  width: 2px;
+  background: var(--borda-forte);
+}
+
+.etapas span {
+  color: var(--texto-suave);
+}
+
+.camadas {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
+  gap: 0.75rem;
+  margin: 1rem 0 1.5rem;
+}
+
+.camada {
+  padding: 0.9rem 1rem;
+  border: 1px solid var(--borda);
+  border-radius: var(--raio);
+  background: var(--superficie);
+}
+
+.camada h3 {
+  margin: 0 0 0.35rem;
+  font-size: 1rem;
+}
+
+.camada p {
+  margin: 0;
+  color: var(--texto-suave);
+  font-size: 0.95rem;
+}

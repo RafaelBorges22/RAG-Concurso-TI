@@ -289,8 +289,10 @@ Erros sempre vêm no formato `{"detail": "texto"}`.
 
 ## Publicar na internet (cada pessoa com a própria chave)
 
-O sistema pode ficar num endereço aberto para qualquer pessoa. Nesse **modo público** o servidor não tem chave de
-API: cada visitante cola a própria chave gratuita em **Configurações**.
+O sistema pode ficar num endereço aberto para qualquer pessoa. Nesse **modo público** cada visitante pode colar a
+própria chave gratuita em **Configurações**. Se o servidor tiver uma chave (`GROQ_API_KEY` ou `GEMINI_API_KEY` com o
+modelo), quem não colou a sua usa essa, dividida entre todos: o chat avisa que a cota pode acabar e, quando acaba,
+pede a chave pessoal. Sem chave no servidor, o chat só funciona com a chave do visitante.
 
 ```mermaid
 sequenceDiagram

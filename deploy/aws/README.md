@@ -55,7 +55,9 @@ número da conta AWS (12 dígitos, no canto superior direito do console) e `SUA_
 ## 4. A função
 
 1. **Lambda → Create function → Container image**: nome `rag-concurso-ti`, imagem `rag-concurso-ti` do ECR (a tag é
-   o SHA do commit), arquitetura **x86_64**.
+   o SHA do commit), arquitetura **x86_64** (no console novo, deixe a chave *Arquitetura ARM64* desligada). Com
+   arm64, a função falha em milissegundos com `Extension.LaunchError` e a arquitetura não muda depois: é preciso
+   recriar a função.
 2. Em **Configuration → General configuration**: memória **2048 MB**, timeout **2 min**.
 3. Em **Configuration → Environment variables**:
 
@@ -66,6 +68,8 @@ número da conta AWS (12 dígitos, no canto superior direito do console) e `SUA_
    | `LIMITE_PERGUNTAS_POR_MINUTO` | `10` |
    | `LIMITE_ESCRITAS_POR_MINUTO` | `30` |
    | `HOME` | `/tmp` (o resto do disco do Lambda é só leitura) |
+   | `GROQ_MODEL` | `openai/gpt-oss-120b` (o modelo que aparece como padrão para os visitantes) |
+   | `GROQ_API_KEY` | opcional: a sua chave. Com ela, quem não tem chave usa a sua até a cota acabar; o site avisa |
 
 4. Em **Configuration → Function URL → Create**: *Auth type* **NONE**, *Invoke mode* **BUFFERED**. O endereço que
    aparece é o do site.
@@ -74,6 +78,17 @@ número da conta AWS (12 dígitos, no canto superior direito do console) e `SUA_
    conta já serve de teto.
 6. No GitHub, crie a variável `AWS_LAMBDA_FUNCAO` = `rag-concurso-ti`. A partir daí, cada push na `main` monta a
    imagem, ingere no Neon e atualiza a função.
+
+## 5. Endereço amigável (opcional, Cloudflare Workers)
+
+A Function URL não aceita domínio próprio. Um Worker gratuito do Cloudflare (`deploy/cloudflare/worker.js`) fica na
+frente dela e dá um endereço como `rag-concurso.SEU-USUARIO.workers.dev`:
+
+1. **Cloudflare → Workers & Pages → Create → Start with Hello World**, nome `rag-concurso`, **Deploy**.
+2. **Edit code**: troque o conteúdo pelo de `deploy/cloudflare/worker.js` e clique em **Deploy**.
+3. **Settings → Variables and Secrets → Add**: `ORIGEM` = a URL da função (sem barra no fim).
+4. Na função Lambda, adicione a variável `PROXIES_CONFIAVEIS` = `2`: o Worker passa o IP do visitante e a Function
+   URL acrescenta o do Cloudflare; sem isso o limite por IP valeria para todos os visitantes juntos.
 
 ## Conferir
 

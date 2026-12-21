@@ -4,6 +4,7 @@ import BarraLateral from "./componentes/BarraLateral";
 import { IconeLateral, IconeNova } from "./componentes/Icones";
 import { ConversasProvider } from "./conversas";
 import Chat from "./paginas/Chat";
+import ComoFunciona from "./paginas/ComoFunciona";
 import ConfigurarSimulado from "./paginas/ConfigurarSimulado";
 import Configuracoes from "./paginas/Configuracoes";
 import Contribuir from "./paginas/Contribuir";
@@ -66,6 +67,7 @@ export default function App() {
               <Route path="/revisao" element={<Pagina><Revisao /></Pagina>} />
               <Route path="/configuracoes" element={<Pagina><Configuracoes /></Pagina>} />
               <Route path="/contribuir" element={<Pagina><Contribuir /></Pagina>} />
+              <Route path="/como-funciona" element={<Pagina><ComoFunciona /></Pagina>} />
               <Route path="*" element={<Navigate to="/" replace />} />
             </Routes>
           </main>

@@ -156,4 +156,6 @@ export interface Config {
   modo_publico: boolean;
   aceita_contribuicoes: boolean;
   provedores: { nome: "groq" | "gemini"; modelo_padrao: string | null }[];
+  /** Site público com a chave do dono: sem chave própria, o visitante usa essa enquanto a cota durar. */
+  chave_do_site?: boolean;
 }

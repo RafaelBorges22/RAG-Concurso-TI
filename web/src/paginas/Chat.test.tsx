@@ -4,6 +4,7 @@ import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api, ApiError } from "../api";
 import App from "../App";
+import { salvarChave } from "../preferencias";
 import type { Filtros, RespostaPergunta } from "../tipos";
 
 const filtros: Filtros = {
@@ -176,5 +177,35 @@ describe("Chat no site público", () => {
     await userEvent.type(screen.getByLabelText("Sua pergunta"), "Oi?{Enter}");
     expect(perguntar).not.toHaveBeenCalled();
     expect(screen.getByRole("button", { name: "Enviar pergunta" })).toBeDisabled();
+  });
+
+  it("com a chave do site, deixa perguntar sem chave e avisa que a cota pode acabar", async () => {
+    localStorage.clear();
+    vi.spyOn(api, "filtros").mockRejectedValue(new Error("sem filtros"));
+    vi.spyOn(api, "config").mockResolvedValue({
+      modo_publico: true, aceita_contribuicoes: false, provedores: [], chave_do_site: true,
+    });
+    vi.spyOn(api, "perguntar").mockResolvedValue(resposta());
+    render(
+      <MemoryRouter>
+        <App />
+      </MemoryRouter>,
+    );
+    expect(await screen.findByText(/cota é dividida entre todos e pode acabar/)).toBeInTheDocument();
+    expect(screen.queryByText(/Para usar o chat, adicione/)).not.toBeInTheDocument();
+    await perguntar();
+    expect(await screen.findByText(/Texto da resposta/)).toBeInTheDocument();
+  });
+
+  it("com a chave do site e uma chave própria salva, não mostra o aviso da cota", async () => {
+    localStorage.clear();
+    salvarChave({ provedor: "groq", chave: "gsk_minha", modelo: "" });
+    vi.spyOn(api, "config").mockResolvedValue({
+      modo_publico: true, aceita_contribuicoes: false, provedores: [], chave_do_site: true,
+    });
+    abrir();
+    await screen.findByLabelText("Sua pergunta");
+    await vi.waitFor(() => expect(api.config).toHaveBeenCalled());
+    expect(screen.queryByText(/cota é dividida entre todos e pode acabar/)).not.toBeInTheDocument();
   });
 });

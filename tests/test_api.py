@@ -447,10 +447,11 @@ def test_sem_aquecer_embedder_fica_sob_demanda(settings):
 CHAVE = "gsk_segredo_do_visitante_123"
 
 
-def _cliente_publico(settings, llm_por_chave=None, **extra) -> TestClient:
-    s = settings.model_copy(update={"modo_publico": True, **extra})
+def _cliente_publico(settings, llm_por_chave=None, llm_do_site=None, **extra) -> TestClient:
+    # Sem chave do site por padrão (o .env de quem roda os testes pode ter uma).
+    s = settings.model_copy(update={"modo_publico": True, "groq_api_key": None, "gemini_api_key": None, **extra})
     app = create_app(s, embedder_factory=lambda _s: FakeEmbedder(),
-                     llm_factory=lambda _s: FakeLLM(["nunca: a chave do servidor não é usada"]),
+                     llm_factory=lambda _s: llm_do_site or FakeLLM(["nunca: a chave do servidor não é usada"]),
                      llm_por_chave=llm_por_chave or (lambda p, c, m: FakeLLM(["Resposta [1]."])))
     return TestClient(app)
 
@@ -490,6 +491,49 @@ def test_publico_sem_chave_pede_configuracao(settings, docs_dir, tmp_path):
                                         headers=_cabecalhos(chave=None))
     assert r.status_code == 401
     assert "Configurações" in r.json()["detail"]
+
+
+_SITE = {"groq_api_key": "gsk_DONO_DO_SITE", "groq_model": "modelo-do-site"}
+
+
+def test_config_informa_se_o_site_tem_chave(settings):
+    assert _cliente_publico(settings, **_SITE).get("/api/config").json()["chave_do_site"] is True
+    assert _cliente_publico(settings).get("/api/config").json()["chave_do_site"] is False
+    local = settings.model_copy(update=_SITE)
+    assert _cliente(local, FakeLLM([])).get("/api/config").json()["chave_do_site"] is False
+
+
+def test_publico_sem_chave_usa_a_chave_do_site(settings, docs_dir, tmp_path):
+    _ingerir_doc01(settings, docs_dir, tmp_path)
+    do_visitante = []
+    site = FakeLLM(["Resposta do site [1]."])
+    r = _cliente_publico(settings, lambda p, c, m: do_visitante.append(c) or FakeLLM(["x"]), llm_do_site=site,
+                         **_SITE).post("/api/perguntar", json={"pergunta": "O que é SQL?"},
+                                       headers=_cabecalhos(chave=None))
+    assert r.status_code == 200, r.text
+    assert r.json()["texto"].startswith("Resposta do site")
+    assert len(site.chamadas) == 1 and do_visitante == []
+
+
+def test_publico_com_chave_do_visitante_nao_gasta_a_do_site(settings, docs_dir, tmp_path):
+    _ingerir_doc01(settings, docs_dir, tmp_path)
+    site = FakeLLM(["nunca"])
+    r = _cliente_publico(settings, llm_do_site=site, **_SITE).post(
+        "/api/perguntar", json={"pergunta": "O que é SQL?"}, headers=_cabecalhos())
+    assert r.status_code == 200, r.text
+    assert site.chamadas == []
+
+
+@pytest.mark.parametrize("erro", [LLMError("groq: RateLimitError: cota de gsk_DONO_DO_SITE"),
+                                  LLMUnavailable("Nenhum provedor de LLM respondeu: groq: 429 gsk_DONO_DO_SITE")])
+def test_cota_do_site_acabou_pede_a_chave_pessoal(settings, docs_dir, tmp_path, erro):
+    _ingerir_doc01(settings, docs_dir, tmp_path)
+    r = _cliente_publico(settings, llm_do_site=FakeLLM(erro), **_SITE).post(
+        "/api/perguntar", json={"pergunta": "O que é SQL?"}, headers=_cabecalhos(chave=None))
+    assert r.status_code == 503
+    detalhe = r.json()["detail"]
+    assert "chave de API pessoal" in detalhe and "Configurações" in detalhe
+    assert "gsk_DONO_DO_SITE" not in r.text
 
 
 def test_modelo_vazio_usa_o_padrao_do_provedor(settings, docs_dir, tmp_path):

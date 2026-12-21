@@ -80,3 +80,10 @@ export const IconeChave = () => (
     <path d="M11 12l9-9M17 6l3 3M14 9l2 2" />
   </Icone>
 );
+
+export const IconeComoFunciona = () => (
+  <Icone>
+    <circle cx="12" cy="12" r="9" />
+    <path d="M12 11v5M12 8h.01" />
+  </Icone>
+);

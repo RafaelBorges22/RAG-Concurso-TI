@@ -169,6 +169,8 @@ class Config(BaseModel):
     modo_publico: bool
     aceita_contribuicoes: bool
     provedores: list[Provedor]
+    # Site público com chave do dono: sem chave própria, o visitante usa essa até a cota acabar.
+    chave_do_site: bool = False
 
 
 class Recebido(BaseModel):

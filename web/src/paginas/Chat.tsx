@@ -31,9 +31,11 @@ export default function Chat() {
   const filtros = usarCarga<Filtros>(() => api.filtros(), []);
   const temas = filtros.erro ? [] : (filtros.dados?.temas ?? []);
 
-  // No site público cada pessoa usa a própria chave: sem ela, o chat explica onde adicionar.
+  // No site público, sem chave própria: usa a chave do site (se o dono deixou uma) ou explica onde adicionar.
   const config = usarCarga<Config>(() => api.config(), []);
-  const semChave = (config.dados?.modo_publico ?? false) && carregarChave() === null;
+  const publicoSemChave = (config.dados?.modo_publico ?? false) && carregarChave() === null;
+  const chaveDoSite = publicoSemChave && (config.dados?.chave_do_site ?? false);
+  const semChave = publicoSemChave && !chaveDoSite;
 
   // A caixa cresce com o texto, até um limite (depois rola).
   useLayoutEffect(() => {
@@ -87,6 +89,13 @@ export default function Chat() {
 
   const compositor = (
     <form className="compositor" onSubmit={aoEnviar}>
+      {chaveDoSite && (
+        <p className="aviso-chave">
+          Você está usando a chave cedida pelo dono do site. A cota é dividida entre todos e pode acabar; se isso
+          acontecer, adicione a sua chave gratuita do Groq ou do Gemini em{" "}
+          <Link to="/configuracoes">Configurações</Link>.
+        </p>
+      )}
       {semChave && (
         <p className="aviso-chave">
           Para usar o chat, adicione a sua chave gratuita do Groq ou do Gemini em{" "}

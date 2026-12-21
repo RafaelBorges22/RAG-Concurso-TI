@@ -55,6 +55,12 @@ export default function Configuracoes() {
         {!publico && config.dados && (
           <p className="dica">Sem chave aqui, o chat usa a chave do arquivo .env do servidor.</p>
         )}
+        {publico && config.dados?.chave_do_site && (
+          <p className="dica">
+            Sem chave aqui, o chat usa a chave cedida pelo dono do site, enquanto a cota dela durar. Quando acabar,
+            é só adicionar a sua.
+          </p>
+        )}
         <p className="dica">
           Crie uma chave só para este site e apague-a no provedor se não for mais usar.
         </p>

@@ -232,6 +232,10 @@ def _ip(request: Request, settings: Settings) -> str:
     return valores[-n] if n > 0 and len(valores) >= n else direto
 
 
+_COTA_DO_SITE = ("A cota gratuita de perguntas do site acabou por enquanto. Para continuar, adicione a sua chave de "
+                 "API pessoal (gratuita) em Configurações.")
+
+
 def _sem_chave(texto: str, chave: str | None) -> str:
     """Tira a chave do visitante de qualquer mensagem que volte para o navegador."""
     return texto.replace(chave, "***") if chave else texto
@@ -535,14 +539,20 @@ def create_app(settings: Settings, embedder_factory: Callable[[Settings], Embedd
         return {"groq": settings.groq_model or MODELOS_PADRAO["groq"],
                 "gemini": settings.gemini_model or MODELOS_PADRAO["gemini"]}
 
+    # No site público, a chave do .env (do dono) só atende quem não trouxe a própria; a cota é dividida por todos.
+    chave_do_site = settings.modo_publico and any(
+        nome in BASE_URLS and getattr(settings, f"{nome}_api_key", None) and getattr(settings, f"{nome}_model", None)
+        for nome in settings.llm_providers)
+
     @app.get("/api/config", response_model=schemas.Config)
     def config() -> dict:
         return {"modo_publico": settings.modo_publico, "aceita_contribuicoes": aceita_contribuicoes,
-                "provedores": [{"nome": n, "modelo_padrao": m} for n, m in _modelos_padrao().items()]}
+                "provedores": [{"nome": n, "modelo_padrao": m} for n, m in _modelos_padrao().items()],
+                "chave_do_site": chave_do_site}
 
     def _llm_da_requisicao(provedor: str | None, chave: str | None, modelo: str | None) -> LLMClient:
         if not chave:
-            if settings.modo_publico:
+            if settings.modo_publico and not chave_do_site:
                 raise HTTPException(401, "Adicione a sua chave de API em Configurações para usar o chat.")
             return recursos.llm()
         provedor = (provedor or "groq").strip().lower()
@@ -570,9 +580,13 @@ def create_app(settings: Settings, embedder_factory: Callable[[Settings], Embedd
             resposta = answer_question(corpo.pergunta, retriever, llm, pool.connection, k=settings.top_k,
                                        usar_cache=not settings.modo_publico,
                                        doc_ids=corpo.doc_ids or None, secoes=corpo.secoes or None)
-        except LLMUnavailable as e:
-            raise HTTPException(503, _sem_chave(str(e), x_llm_chave)) from None
-        except LLMError as e:
+        except (LLMUnavailable, LLMError) as e:
+            if settings.modo_publico and not x_llm_chave:
+                # A chave do site falhou (em geral, cota esgotada). O erro do provedor fica só no log do servidor.
+                log.warning("Chave do site falhou: %s", type(e).__name__)
+                raise HTTPException(503, _COTA_DO_SITE) from None
+            if isinstance(e, LLMUnavailable):
+                raise HTTPException(503, _sem_chave(str(e), x_llm_chave)) from None
             texto = str(e)
             if x_llm_chave and ("AuthenticationError" in texto or "PermissionDeniedError" in texto):
                 raise HTTPException(502, "O provedor recusou a sua chave de API. Confira a chave e o provedor "
